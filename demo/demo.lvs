@@ -1,0 +1,9 @@
+// A pinned local root certifies both roles. Each _ matches one component.
+#cert: "KEY"/_/_/_
+#root: /"demo"/"root"/#cert
+#coordinator: /"demo"/"coordinator"/#cert <= #root
+#participant: /"demo"/"participant"/#cert <= #root
+
+// Only the coordinator may issue dispatches.
+#warehouse: /"a"/"command" <= #coordinator
+#aerial: /"sim"/"drones"/robot/"dispatch" <= #coordinator
