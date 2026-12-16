@@ -53,7 +53,19 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
   - `(*Fetcher).Fetch(name encoding.Name) ([]byte, error)`
   - `Bootstrap(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
   - Errors: `ErrUntrusted`, `ErrSignature`, `ErrSchema`, `ErrName`, `ErrContext`
-- `examples/`: context CUE files (`warehouse.cue`, `aerial.cue`), `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, plus the `local/` example.
+- `examples/`: context CUE files, `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, plus the `local/` example. Each context matches an agent-to-agent JSON message in Syldavian/Robot-UAV-Simulator (`main` 0e8d152a, `drone` d076fff8); each file's header cites the simulator source it follows.
+
+  | File | Context name | Simulator message |
+  |---|---|---|
+  | `warehouse.cue` | `/semantic-context/robots/v=1` | coordinator → robot task (`main`) |
+  | `robot_result.cue` | `/semantic-context/robot-results/v=1` | robot → coordinator result, success and error paths (`main`) |
+  | `peer_message.cue` | `/semantic-context/peer-messages/v=1` | robot → robot peer message (`main`) |
+  | `aerial.cue` | `/semantic-context/drones/v=1` | airlift or ferry order to a drone (`drone`) |
+  | `drone_report.cue` | `/semantic-context/drone-reports/v=1` | drone → coordinator report (`drone`) |
+  | `airlift_request.cue` | `/semantic-context/airlift-requests/v=1` | airlift request to the drone coordinator (`drone`) |
+  | `airlift_task.cue` | `/semantic-context/airlift-tasks/v=1` | warehouse → drone coordinator `airlift_bin` task (`drone`) |
+
+  Schema conventions: `!` marks fields the simulator always sends, `?` fields it sends conditionally; structs are closed; numeric fields use `number` because the simulator's protobuf Struct transport turns every number into a float. Replies, notifications and plan updates are not modelled yet.
 - `enroll/`: NDNCERT DNS-01 enrollment logic (config, minimal Cloudflare TXT client, DNS challenge callback/polling/cleanup, issued-certificate verification, keychain persistence).
 - `cmd/enroll/`: thin CLI: `go run ./cmd/enroll -config enroll.yaml` (or a positional config path).
 
@@ -102,4 +114,4 @@ pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv
 
 ## Current status and next steps
 
-Checkpoint 1 provides context publish/fetch, external verification tests, local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Next steps are simulator-matched context schemas.
+Checkpoint 1 provides context publish/fetch, external verification tests, local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Checkpoint 3 replaces the example contexts with simulator-matched schemas; every simulator fixture for a modelled message validates in the external verify-tests module. Next steps: policy rules and LVS authorization for the newer contexts, and a final cleanup of examples and docs.

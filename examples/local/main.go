@@ -172,25 +172,83 @@ func run() error {
 		names[text] = name
 	}
 
-	acceptedOrder, err := exchange.MakeData(producerPolicy, names["/a/command"], []byte(`{"task_id":"t1","order":{"bin_id":"1064","to":"WORKCELL"}}`), creds.coordinator)
+	// Payloads copied from sim-shapes fixtures (main task_collect_bin and drone order_airlift).
+	acceptedOrder, err := exchange.MakeData(producerPolicy, names["/a/command"], []byte(`{
+  "task_id": "collect-bin",
+  "skill": "collect_bin",
+  "subtask": "Complete the operational objective.",
+  "operation": {
+    "mission_id": "mission-team1",
+    "revision": 0,
+    "command": "Bring bin 9276 to DOCK",
+    "order": {
+      "bin_id": "9276",
+      "slot": "1E2-F-2",
+      "to": "DOCK"
+    },
+    "destination": "DOCK",
+    "teammates": [
+      {
+        "agent_id": "observer",
+        "objective": "inspect_stock"
+      }
+    ],
+    "reports": []
+  }
+}`), creds.coordinator)
 	if err != nil {
 		return err
 	}
-	acceptedJob, err := exchange.MakeData(producerPolicy, names["/sim/drones/drone-1/dispatch"], []byte(`{"job_id":"j2","bin_id":"1064","pickup":{"place":"WORKCELL"},"destination":{"address":"YARD-A"}}`), creds.coordinator)
+	acceptedJob, err := exchange.MakeData(producerPolicy, names["/sim/drones/drone-1/dispatch"], []byte(`{
+  "kind": "airlift",
+  "job_id": "airlift-1",
+  "pickup": {
+    "place": "PAD",
+    "position": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "approach": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "destination": {
+    "position": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "address": "house-1"
+  },
+  "description": null,
+  "bin_id": "9276",
+  "requested_as": "Take the delivered bin ...",
+  "cruise_m": 12.0,
+  "departures": [
+    0.0,
+    1.0
+  ]
+}`), creds.coordinator)
 	if err != nil {
 		return err
 	}
-	orderData, _, err := readPacket(acceptedOrder)
-	if err != nil {
-		return err
-	}
-	orderContent := orderData.Content().Join()
 	jobData, _, err := readPacket(acceptedJob)
 	if err != nil {
 		return err
 	}
 	jobContent := jobData.Content().Join()
-	invalidCue, err := spec.Spec{}.MakeData(names["/sim/drones/drone-2/dispatch"], &ndn.DataConfig{}, enc.Wire{orderContent}, creds.coordinator)
+	// Realistic wrong payload: a ferry order carrying the airlift-only pickup field.
+	invalidContent := []byte(`{
+  "kind": "ferry",
+  "job_id": "flight-1",
+  "home": [0.0, 0.0, 0.0],
+  "pickup": {"place": "PAD", "position": [0.0, 0.0, 0.0]},
+  "destination": {"position": [10.0, 10.0, 0.0]}
+}`)
+	invalidCue, err := spec.Spec{}.MakeData(names["/sim/drones/drone-2/dispatch"], &ndn.DataConfig{}, enc.Wire{invalidContent}, creds.coordinator)
 	if err != nil {
 		return err
 	}
