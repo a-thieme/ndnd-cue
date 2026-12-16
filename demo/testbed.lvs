@@ -1,9 +1,0 @@
-// Same ephemeral application roles as demo.lvs, not the route signer.
-#cert: "KEY"/_/_/_
-#root: /"demo"/"root"/#cert
-#coordinator: /"demo"/"coordinator"/#cert <= #root
-#participant: /"demo"/"participant"/#cert <= #root
-
-#prefix: /"ndn"/domain/"cue"/run
-#warehouse: #prefix/"a"/"command" <= #coordinator
-#aerial: #prefix/"sim"/"drones"/robot/"dispatch" <= #coordinator
