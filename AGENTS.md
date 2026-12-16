@@ -54,6 +54,8 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
   - `Bootstrap(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
   - Errors: `ErrUntrusted`, `ErrSignature`, `ErrSchema`, `ErrName`, `ErrContext`
 - `examples/`: context CUE files (`warehouse.cue`, `aerial.cue`), `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, plus the `local/` example.
+- `enroll/`: NDNCERT DNS-01 enrollment logic (config, minimal Cloudflare TXT client, DNS challenge callback/polling/cleanup, issued-certificate verification, keychain persistence).
+- `cmd/enroll/`: thin CLI: `go run ./cmd/enroll -config enroll.yaml` (or a positional config path).
 
 ## Running examples
 
@@ -65,6 +67,16 @@ go run ./examples/local
 
 The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each bootstrap contexts by name only through the forwarder. It prints one line per accepted or rejected outcome, cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
 
+To enroll one identity `/ndn/<domain>` through the configured CA, copy `enroll.example.yaml` to an untracked config, replace every placeholder, and run:
+
+```sh
+go run ./cmd/enroll -config enroll.yaml
+```
+
+Enrollment uses stock NDNCERT DNS-01, writes only the TXT record at `_ndncert-challenge.<domain>` through Cloudflare, confirms exact TXT resolution, and deletes only server IDs it created, on success and failure. It validates the issued certificate against the configured CA root and generated key before saving to the keychain. Missing issuer certificates are fetched over NDN by key-locator name (depth at most 4) and each is verified to the configured root before use; the certificate is inserted before the key. TLS is required on production endpoints (`wss://`, `https://`).
+
+Key locators may be a key name or a full certificate name (NDN Testbed certificates use the latter). Both the enrollment verifier and the context fetcher accept either form; a full certificate name must equal the resolved certificate's name exactly.
+
 The LVS bytes are reproducible from source with the build-time Python tool:
 
 ```sh
@@ -73,7 +85,7 @@ pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv
 
 ## Config files
 
-No configuration files exist yet. Enrollment configuration arrives in a later checkpoint.
+`enroll.example.yaml` is a placeholder-only enrollment example. Local configs (`enroll.yaml`, `*.local.yaml`), keychain directories, keys, certificates, logs, and binaries are ignored by `.gitignore` and must stay untracked. The CA root certificate is NDNCERT CA trust only, separate from application trust anchors and semantic contexts.
 
 ## Invariants not to break
 
@@ -84,7 +96,10 @@ No configuration files exist yet. Enrollment configuration arrives in a later ch
 - CUE never grants trust. Keep the publisher role distinct from application-message signer roles.
 - Do not add an unconditional trust verifier callback.
 - Do not weaken `semantic.Policy.Validate`: raw required-field presence, closed structs, duplicate-key rejection, typed names, `_` and `%5F` handling, and policy overlap/ambiguity rejection are covered by the external verify-tests module.
+- Enrollment is one identity `/ndn/<domain>` per invocation. Keep `ChallengeDns` callback semantics exact: validate `_ndncert-challenge.<domain>` record names, create once for `need-record`, never create for `wrong-record`, and answer `"ready"` only after joined TXT resolution exactly equals the expected value.
+- Enrollment TXT writes are constrained to that single name; never delete pre-existing records or anything not created by the current run. Always clean up created server IDs with a fresh bounded context on success and failure.
+- Never log Cloudflare tokens, zone IDs, request headers/response bodies, or raw config; scrub Cloudflare HTTP errors. Validate config placeholders before network use. Verify issued certificate name, key, identity, and chain to the configured root before saving to the keychain.
 
 ## Current status and next steps
 
-Checkpoint 1 provides context publish/fetch, external verification tests, local example, and these notes. The live NDN Testbed runner was dropped. Next steps are the enrollment tool and simulator-matched context schemas.
+Checkpoint 1 provides context publish/fetch, external verification tests, local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Next steps are simulator-matched context schemas.

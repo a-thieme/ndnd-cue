@@ -141,11 +141,18 @@ func (f *Fetcher) Fetch(name enc.Name) ([]byte, error) {
 	return append([]byte(nil), source...), nil
 }
 
-func (f *Fetcher) resolveCert(keyName enc.Name, depth int) (ndn.Data, error) {
+func (f *Fetcher) resolveCert(locator enc.Name, depth int) (ndn.Data, error) {
 	if depth <= 0 {
 		return nil, fmt.Errorf("%w: certificate chain too deep", ErrUntrusted)
 	}
+	keyName, locatorIsCert, err := normalizeKeyLocator(locator)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid key locator %s: %v", ErrUntrusted, locator.String(), err)
+	}
 	if keyName.Equal(f.anchorKey) {
+		if locatorIsCert && !f.anchor.Name().Equal(locator) {
+			return nil, fmt.Errorf("%w: trust anchor %s does not match key locator %s", ErrUntrusted, f.anchor.Name().String(), locator.String())
+		}
 		if security.CertIsExpired(f.anchor) {
 			return nil, fmt.Errorf("%w: trust anchor expired: %s", ErrUntrusted, f.anchor.Name().String())
 		}
@@ -170,20 +177,27 @@ func (f *Fetcher) resolveCert(keyName enc.Name, depth int) (ndn.Data, error) {
 		return nil, fmt.Errorf("%w: certificate %s has invalid name: %v", ErrUntrusted, cert.Name().String(), err)
 	}
 	if !certKey.Equal(keyName) {
-		return nil, fmt.Errorf("%w: certificate %s does not match key locator %s", ErrUntrusted, cert.Name().String(), keyName.String())
+		return nil, fmt.Errorf("%w: certificate %s does not match key locator %s", ErrUntrusted, cert.Name().String(), locator.String())
+	}
+	if locatorIsCert && !cert.Name().Equal(locator) {
+		return nil, fmt.Errorf("%w: certificate %s does not match key locator %s", ErrUntrusted, cert.Name().String(), locator.String())
 	}
 	sig := cert.Signature()
 	if sig == nil || len(sig.SigValue()) == 0 || covered.Length() == 0 {
 		return nil, fmt.Errorf("%w: certificate %s has no valid signature", ErrSignature, cert.Name().String())
 	}
-	issuerKey := sig.KeyName()
-	if len(issuerKey) == 0 {
+	issuerLocator := sig.KeyName()
+	if len(issuerLocator) == 0 {
 		return nil, fmt.Errorf("%w: certificate %s has no issuer key locator", ErrUntrusted, cert.Name().String())
+	}
+	issuerKey, _, err := normalizeKeyLocator(issuerLocator)
+	if err != nil {
+		return nil, fmt.Errorf("%w: certificate %s has invalid issuer key locator %s: %v", ErrUntrusted, cert.Name().String(), issuerLocator.String(), err)
 	}
 	if issuerKey.Equal(certKey) {
 		return nil, fmt.Errorf("%w: self-signed certificate %s is not the configured trust anchor", ErrUntrusted, cert.Name().String())
 	}
-	parent, err := f.resolveCert(issuerKey, depth-1)
+	parent, err := f.resolveCert(issuerLocator, depth-1)
 	if err != nil {
 		return nil, err
 	}
@@ -198,4 +212,18 @@ func (f *Fetcher) resolveCert(keyName enc.Name, depth int) (ndn.Data, error) {
 		return nil, fmt.Errorf("%w: certificate %s is not authorized by %s", ErrSchema, cert.Name().String(), parent.Name().String())
 	}
 	return cert, nil
+}
+
+func normalizeKeyLocator(name enc.Name) (enc.Name, bool, error) {
+	locator := name
+	if len(locator) > 0 && locator.At(-1).Typ == enc.TypeImplicitSha256DigestComponent {
+		locator = locator.Prefix(-1)
+	}
+	for i := len(locator) - 2; i >= 0; i-- {
+		comp := locator.At(i)
+		if comp.String() == "KEY" || comp.IsKeyword("KEY") {
+			return locator.Prefix(i + 2).Clone(), len(locator) > i+2, nil
+		}
+	}
+	return nil, false, fmt.Errorf("key locator does not contain a key name")
 }

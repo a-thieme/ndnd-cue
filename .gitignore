@@ -1,0 +1,20 @@
+# Local enrollment configuration and secrets
+enroll.yaml
+*.local.yaml
+
+# Keychains and runtime key/certificate material
+keychain/
+keychains/
+.keys/
+keys/
+*.key
+*.cert
+*.safebag
+
+# Logs, binaries, and local build output
+*.log
+logs/
+bin/
+dist/
+*.out
+*.test

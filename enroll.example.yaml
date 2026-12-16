@@ -1,0 +1,32 @@
+# Example enrollment configuration. Replace every placeholder before use.
+# Copy to enroll.yaml (ignored by git) or pass another untracked path.
+
+# NDNCERT CA root certificate path (NDN Data TLV or PEM). This establishes CA
+# trust for enrollment; it is distinct from application trust anchors/contexts.
+ca_root_cert: CHANGE_ME/testbed.root.cert
+
+# Testbed WebSocket endpoint. Production use requires wss://.
+testbed_url: wss://CHANGE_ME.example.net/ws
+
+# DNS domain for the single identity /ndn/<domain> enrolled by this invocation.
+# The challenge TXT record is written only at _ndncert-challenge.<domain>.
+domain: CHANGE_ME.example.com
+
+cloudflare:
+  # Cloudflare API token with Zone:DNS:Edit for the zone; never commit it.
+  api_token: CHANGE_ME_CLOUDFLARE_API_TOKEN
+  # Cloudflare zone ID containing <domain>; never commit it.
+  zone_id: CHANGE_ME_CLOUDFLARE_ZONE_ID
+  # Optional API base override; default https://api.cloudflare.com/client/v4.
+  # api_base: https://api.cloudflare.com/client/v4
+
+# Optional DNS resolvers used to confirm TXT visibility before answering the CA.
+# Defaults to 1.1.1.1:53 and 8.8.8.8:53. Hostnames/IPs use port 53 unless given.
+resolvers:
+  - CHANGE_ME_RESOLVER
+
+# Output directory for the ndnd keychain (key + issued certificate, mode 0700/0600).
+keychain_dir: ./CHANGE_ME_keychain
+
+# Overall enrollment timeout (Go duration), including bounded DNS polling.
+timeout: 10m
