@@ -1,0 +1,30 @@
+# Example peer config. Copy to an untracked peer.yaml and replace every
+# placeholder before running:
+#   go run ./examples/peer -config peer.yaml
+
+# Forwarder face: a wss:// URL or a Unix socket path (unix:///path or a bare path).
+forwarder: wss://CHANGE_ME.example.net/ws
+
+# Keychain directory holding this peer's signer key and certificate.
+keychain_dir: ./CHANGE_ME_keychain
+
+# Identity whose key signs produced application Data, e.g. /ndn/<domain>.
+signer_identity: /ndn/CHANGE_ME.example.com
+
+# Trust anchor certificate path (NDN Data TLV or PEM) for contexts and messages.
+trust_anchor_cert: CHANGE_ME/trust.root.cert
+
+# Compiled LVS trust schema path (.tlv) governing contexts and application Data.
+lvs_tlv: CHANGE_ME/schema.lvs.tlv
+
+# Application policy CUE path mapping data names to semantic context names.
+policy: CHANGE_ME/policy.cue
+
+# Mode: produce signs and serves one Data packet; consume fetches and validates one.
+mode: produce
+
+# Application Data name to produce or expected from the network when consuming.
+data_name: /CHANGE_ME/data
+
+# JSON seed file used in produce mode; leave empty or omit in consume mode.
+seed_file: CHANGE_ME/seed.json

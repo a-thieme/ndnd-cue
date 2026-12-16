@@ -86,30 +86,35 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	published, err := publisher.PublishFiles("examples/warehouse.cue", "examples/aerial.cue")
+	published, err := publisher.PublishFiles(
+		"examples/warehouse.cue",
+		"examples/aerial.cue",
+		"examples/robot_result.cue",
+		"examples/peer_message.cue",
+		"examples/drone_report.cue",
+		"examples/airlift_request.cue",
+		"examples/airlift_task.cue",
+	)
 	if err != nil {
 		return err
 	}
-	if len(published) != 2 {
-		return fmt.Errorf("expected 2 published contexts, got %d", len(published))
+	if len(published) != 7 {
+		return fmt.Errorf("expected 7 published contexts, got %d", len(published))
 	}
 
-	warehouseData, _, err := readPacket(published[0].Data)
-	if err != nil {
-		return err
-	}
-	warehouseSource := warehouseData.Content().Join()
-	aerialData, _, err := readPacket(published[1].Data)
-	if err != nil {
-		return err
-	}
-	aerialSource := aerialData.Content().Join()
-
+	sources := make(map[string][]byte, len(published))
 	for _, pub := range published {
+		data, _, err := readPacket(pub.Data)
+		if err != nil {
+			return err
+		}
+		sources[pub.Name.String()] = data.Content().Join()
 		if err := attachExact(publisherEngine, pub.Name, pub.Data.Wire); err != nil {
 			return err
 		}
 	}
+	warehouseSource := sources["/semantic-context/robots/v=1"]
+	aerialSource := sources["/semantic-context/drones/v=1"]
 	for _, cert := range creds.certs {
 		if err := attachPrefix(publisherEngine, cert.name, cert.wire); err != nil {
 			return err
@@ -164,6 +169,11 @@ func run() error {
 		"/sim/drones/drone-1/dispatch",
 		"/sim/drones/drone-2/dispatch",
 		"/sim/drones/drone-3/dispatch",
+		"/sim/robots/robot-1/result",
+		"/sim/robots/robot-1/peer",
+		"/sim/drones/drone-1/report",
+		"/sim/drone-coordinator/airlift-request",
+		"/sim/drone-coordinator/airlift-task",
 	} {
 		name, err := enc.NameFromStr(text)
 		if err != nil {
@@ -172,7 +182,7 @@ func run() error {
 		names[text] = name
 	}
 
-	// Payloads copied from sim-shapes fixtures (main task_collect_bin and drone order_airlift).
+	// Accepted payloads copied verbatim from sim-shapes fixtures.
 	acceptedOrder, err := exchange.MakeData(producerPolicy, names["/a/command"], []byte(`{
   "task_id": "collect-bin",
   "skill": "collect_bin",
@@ -195,7 +205,8 @@ func run() error {
     ],
     "reports": []
   }
-}`), creds.coordinator)
+}
+`), creds.coordinator)
 	if err != nil {
 		return err
 	}
@@ -231,7 +242,135 @@ func run() error {
     0.0,
     1.0
   ]
-}`), creds.coordinator)
+}
+`), creds.coordinator)
+	if err != nil {
+		return err
+	}
+	acceptedResult, err := exchange.MakeData(producerPolicy, names["/sim/robots/robot-1/result"], []byte(`{
+  "ok": true,
+  "robot_id": "team1_carrier",
+  "skill": "collect_bin",
+  "detail": "what it observed, did and scanned, in words",
+  "tool_result": {
+    "observations": [
+      {
+        "tool": "scan_label",
+        "result": {}
+      }
+    ]
+  },
+  "llm_steps": 14,
+  "protocol_faults": 0,
+  "fault_kinds": [],
+  "provenance": "...",
+  "model_latency_seconds": 0.0,
+  "token_usage": {},
+  "transcript": []
+}
+`), creds.robot)
+	if err != nil {
+		return err
+	}
+	acceptedPeer, err := exchange.MakeData(producerPolicy, names["/sim/robots/robot-1/peer"], []byte(`{
+  "peer_message": {
+    "from": "team1_carrier",
+    "text": "the question, in plain words",
+    "exchange_id": "<episode>-team1-carrier-peer-1",
+    "mission_id": "mission-team1",
+    "job_context": {
+      "mission_id": "...",
+      "revision": 0,
+      "command": "...",
+      "order": {},
+      "destination": "..."
+    }
+  }
+}
+`), creds.robot)
+	if err != nil {
+		return err
+	}
+	acceptedReport, err := exchange.MakeData(producerPolicy, names["/sim/drones/drone-1/report"], []byte(`{
+  "kind": "report",
+  "job_id": "airlift-1",
+  "drone_id": "drone0",
+  "event": "picked_up",
+  "detail": "<winch detail>",
+  "identity": {
+    "scanned": true,
+    "label": "9276",
+    "requested": "9276",
+    "verified": true
+  }
+}
+`), creds.drone)
+	if err != nil {
+		return err
+	}
+	acceptedRequest, err := exchange.MakeData(producerPolicy, names["/sim/drone-coordinator/airlift-request"], []byte(`{
+  "kind": "airlift_request",
+  "bin_id": "1234",
+  "description": "<description string>",
+  "pickup": {
+    "place": "DOCK",
+    "position": [
+      "<dock_x>",
+      "<dock_y>",
+      "<dock_z>"
+    ]
+  },
+  "destination": {
+    "position": [
+      "<x>",
+      "<y>",
+      0.0
+    ]
+  },
+  "reply_to": "<desk agent id>"
+}
+`), creds.warehouse)
+	if err != nil {
+		return err
+	}
+	acceptedTask, err := exchange.MakeData(producerPolicy, names["/sim/drone-coordinator/airlift-task"], []byte(`{
+  "task_id": "airlift-bin",
+  "skill": "airlift_bin",
+  "operation": {
+    "mission_id": "mission-team1",
+    "revision": 0,
+    "command": "<mission command>",
+    "order": {
+      "bin_id": "9276",
+      "slot": "1E2-F-2",
+      "to": "PAD"
+    },
+    "destination": "PAD",
+    "teammates": [
+      {
+        "agent_id": "<agent>",
+        "objective": "collect_bin"
+      }
+    ],
+    "reports": []
+  },
+  "handoff": {
+    "place": "PAD",
+    "position": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "approach": [
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "deliver_to": "house-1",
+  "subtask": "Take the delivered bin from the handoff place and deliver it to the order's address; report once your fleet has picked it up."
+}
+`), creds.coordinator)
 	if err != nil {
 		return err
 	}
@@ -258,10 +397,15 @@ func run() error {
 	}
 
 	for name, packet := range map[string]*ndn.EncodedData{
-		"/a/command":                   acceptedOrder,
-		"/sim/drones/drone-1/dispatch": acceptedJob,
-		"/sim/drones/drone-2/dispatch": invalidCue,
-		"/sim/drones/drone-3/dispatch": invalidLVS,
+		"/a/command":                             acceptedOrder,
+		"/sim/drones/drone-1/dispatch":           acceptedJob,
+		"/sim/robots/robot-1/result":             acceptedResult,
+		"/sim/robots/robot-1/peer":               acceptedPeer,
+		"/sim/drones/drone-1/report":             acceptedReport,
+		"/sim/drone-coordinator/airlift-request": acceptedRequest,
+		"/sim/drone-coordinator/airlift-task":    acceptedTask,
+		"/sim/drones/drone-2/dispatch":           invalidCue,
+		"/sim/drones/drone-3/dispatch":           invalidLVS,
 	} {
 		if err := attachExact(producerEngine, names[name], packet.Wire); err != nil {
 			return err
@@ -303,6 +447,11 @@ func run() error {
 	}{
 		{"/a/command", "/a/command", "/semantic-context/robots/v=1"},
 		{"/sim/drones/drone-1/dispatch", "/sim/drones/drone-1/dispatch", "/semantic-context/drones/v=1"},
+		{"/sim/robots/robot-1/result", "/sim/robots/robot-1/result", "/semantic-context/robot-results/v=1"},
+		{"/sim/robots/robot-1/peer", "/sim/robots/robot-1/peer", "/semantic-context/peer-messages/v=1"},
+		{"/sim/drones/drone-1/report", "/sim/drones/drone-1/report", "/semantic-context/drone-reports/v=1"},
+		{"/sim/drone-coordinator/airlift-request", "/sim/drone-coordinator/airlift-request", "/semantic-context/airlift-requests/v=1"},
+		{"/sim/drone-coordinator/airlift-task", "/sim/drone-coordinator/airlift-task", "/semantic-context/airlift-tasks/v=1"},
 	} {
 		content, err := receive(names[tc.wireName])
 		ok := err == nil && len(content) > 0
@@ -497,6 +646,9 @@ type credentials struct {
 	anchor         ndn.Data
 	publisher      ndn.Signer
 	coordinator    ndn.Signer
+	robot          ndn.Signer
+	drone          ndn.Signer
+	warehouse      ndn.Signer
 	participant    ndn.Signer
 	roguePublisher ndn.Signer
 	certs          []certAsset
@@ -561,6 +713,30 @@ func makeCredentials() (*credentials, error) {
 	if err != nil {
 		return nil, err
 	}
+	robot, err := keygen("/demo/robot")
+	if err != nil {
+		return nil, err
+	}
+	_, robotWire, err := issue(root, robot)
+	if err != nil {
+		return nil, err
+	}
+	drone, err := keygen("/demo/drone")
+	if err != nil {
+		return nil, err
+	}
+	_, droneWire, err := issue(root, drone)
+	if err != nil {
+		return nil, err
+	}
+	warehouse, err := keygen("/demo/warehouse")
+	if err != nil {
+		return nil, err
+	}
+	_, warehouseWire, err := issue(root, warehouse)
+	if err != nil {
+		return nil, err
+	}
 	participant, err := keygen("/demo/participant")
 	if err != nil {
 		return nil, err
@@ -589,6 +765,9 @@ func makeCredentials() (*credentials, error) {
 	certs := []certAsset{
 		{name: publisher.KeyName(), wire: publisherWire},
 		{name: coordinator.KeyName(), wire: coordinatorWire},
+		{name: robot.KeyName(), wire: robotWire},
+		{name: drone.KeyName(), wire: droneWire},
+		{name: warehouse.KeyName(), wire: warehouseWire},
 		{name: participant.KeyName(), wire: participantWire},
 		{name: rogueRoot.KeyName(), wire: rogueRootWire},
 		{name: roguePublisher.KeyName(), wire: roguePublisherWire},
@@ -597,6 +776,9 @@ func makeCredentials() (*credentials, error) {
 		anchor:         anchor,
 		publisher:      publisher,
 		coordinator:    coordinator,
+		robot:          robot,
+		drone:          drone,
+		warehouse:      warehouse,
 		participant:    participant,
 		roguePublisher: roguePublisher,
 		certs:          certs,

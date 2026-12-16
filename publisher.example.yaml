@@ -1,0 +1,20 @@
+# Example context publisher config. Copy to an untracked publisher.yaml and
+# replace every placeholder before running:
+#   go run ./examples/publisher -config publisher.yaml
+
+# Forwarder face: a wss:// URL or a Unix socket path (unix:///path or a bare path).
+forwarder: wss://CHANGE_ME.example.net/ws
+
+# Keychain directory holding the signer key and certificate (created by enroll).
+keychain_dir: ./CHANGE_ME_keychain
+
+# Identity whose key signs context Data and route commands, e.g. /ndn/<domain>.
+signer_identity: /ndn/CHANGE_ME.example.com
+
+# Context CUE files to publish; each file declares its own context name.
+context_files:
+  - CHANGE_ME/context.cue
+
+# Optional NDN prefix prepended to each context's declared name (for example
+# /ndn/<domain>/cue/<run-id>). Leave empty to publish declared names unchanged.
+routable_prefix: ""

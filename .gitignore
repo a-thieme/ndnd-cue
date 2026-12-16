@@ -1,5 +1,7 @@
 # Local enrollment configuration and secrets
 enroll.yaml
+publisher.yaml
+peer.yaml
 *.local.yaml
 
 # Keychains and runtime key/certificate material

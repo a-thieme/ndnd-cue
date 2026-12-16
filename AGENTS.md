@@ -53,7 +53,7 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
   - `(*Fetcher).Fetch(name encoding.Name) ([]byte, error)`
   - `Bootstrap(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
   - Errors: `ErrUntrusted`, `ErrSignature`, `ErrSchema`, `ErrName`, `ErrContext`
-- `examples/`: context CUE files, `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, plus the `local/` example. Each context matches an agent-to-agent JSON message in Syldavian/Robot-UAV-Simulator (`main` 0e8d152a, `drone` d076fff8); each file's header cites the simulator source it follows.
+- `examples/`: context CUE files, `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, the self-contained `local/` demo, the config-driven `publisher/` and `peer/` commands, shared config loading/validation in `config/`, and shared runtime helpers in `internal/runner/`. Each context matches an agent-to-agent JSON message in Syldavian/Robot-UAV-Simulator (`main` 0e8d152a, `drone` d076fff8); each file's header cites the simulator source it follows.
 
   | File | Context name | Simulator message |
   |---|---|---|
@@ -68,16 +68,35 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
   Schema conventions: `!` marks fields the simulator always sends, `?` fields it sends conditionally; structs are closed; numeric fields use `number` because the simulator's protobuf Struct transport turns every number into a float. Replies, notifications and plan updates are not modelled yet.
 - `enroll/`: NDNCERT DNS-01 enrollment logic (config, minimal Cloudflare TXT client, DNS challenge callback/polling/cleanup, issued-certificate verification, keychain persistence).
 - `cmd/enroll/`: thin CLI: `go run ./cmd/enroll -config enroll.yaml` (or a positional config path).
+- `examples/config/`: strict YAML config loaders for the example commands: `LoadPublisherConfig(path) (*PublisherConfig, error)` and `LoadPeerConfig(path) (*PeerConfig, error)`. Both validate required fields, forwarder/NDN name syntax, and reject placeholder values before network use.
+- Root example configs: `enroll.example.yaml`, `publisher.example.yaml`, and `peer.example.yaml` (placeholder-only; copy to ignored local names).
 
 ## Running examples
 
-From the repository root:
+From the repository root, the local demo is self-contained:
 
 ```sh
 go run ./examples/local
 ```
 
-The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each bootstrap contexts by name only through the forwarder. It prints one line per accepted or rejected outcome, cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
+The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each bootstrap contexts by name only through the forwarder. It prints one line per accepted or rejected outcome (seven accepted context messages and four rejections), cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
+
+For a real forwarder or Testbed WSS face, copy the examples to ignored local configs, fill in the placeholders, and run:
+
+```sh
+cp publisher.example.yaml publisher.yaml
+go run ./examples/publisher -config publisher.yaml
+
+cp peer.example.yaml peer.yaml
+go run ./examples/peer -config peer.yaml
+```
+
+`examples/publisher` publishes every `context_files` entry under its CUE-declared name (or under the optional `routable_prefix` prepended to the declared name), stores its signer certificate, announces the `Expose` prefixes with `OnError`, serves until interrupted, and withdraws on exit. `examples/peer` loads the keychain identity, trust anchor, compiled LVS schema, and application policy, bootstraps contexts by name through the configured forwarder, and then either:
+
+- `mode: produce`: reads the JSON seed file, calls `exchange.MakeData` for `data_name` using `signer_identity`, serves the Data and its certificate, and prints the data name until interrupted (withdrawing on exit).
+- `mode: consume`: fetches `data_name`, calls `exchange.Receive` with the fetcher verifier, and prints the validated JSON or a rejection layer with non-zero exit.
+
+The publisher and peer commands accept either a `wss://` forwarder URL or a Unix socket path (`unix:///path` or a bare path). Config files are strict YAML; placeholder values are rejected before any network use.
 
 To enroll one identity `/ndn/<domain>` through the configured CA, copy `enroll.example.yaml` to an untracked config, replace every placeholder, and run:
 
@@ -97,7 +116,13 @@ pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv
 
 ## Config files
 
-`enroll.example.yaml` is a placeholder-only enrollment example. Local configs (`enroll.yaml`, `*.local.yaml`), keychain directories, keys, certificates, logs, and binaries are ignored by `.gitignore` and must stay untracked. The CA root certificate is NDNCERT CA trust only, separate from application trust anchors and semantic contexts.
+All three examples are placeholder-only and rejected until filled in; keep every real/local config untracked.
+
+- `enroll.example.yaml` → ignored `enroll.yaml` for `go run ./cmd/enroll -config enroll.yaml`. Fields: `ca_root_cert`, `testbed_url`, `domain`, `cloudflare.api_token`, `cloudflare.zone_id`, optional `cloudflare.api_base`, `resolvers`, `keychain_dir`, and `timeout`.
+- `publisher.example.yaml` → ignored `publisher.yaml` for `go run ./examples/publisher -config publisher.yaml`. Fields: `forwarder` (Unix socket path or `wss://` URL), `keychain_dir`, `signer_identity`, `context_files` list, and optional `routable_prefix`.
+- `peer.example.yaml` → ignored `peer.yaml` for `go run ./examples/peer -config peer.yaml`. Fields: `forwarder`, `keychain_dir`, `signer_identity`, `trust_anchor_cert` (NDN Data TLV or PEM), `lvs_tlv`, `policy`, `mode` (`produce` or `consume`), `data_name`, and `seed_file` (required in produce mode).
+
+Local configs (`enroll.yaml`, `publisher.yaml`, `peer.yaml`, `*.local.yaml`), keychain directories, keys, certificates, logs, and binaries are ignored by `.gitignore` and must stay untracked. The CA root certificate is NDNCERT CA trust only, separate from application trust anchors and semantic contexts.
 
 ## Invariants not to break
 
@@ -106,12 +131,16 @@ pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv
 - Publisher is the only component that reads context CUE files.
 - Trust checks run before CUE compilation and before any context bytes are returned.
 - CUE never grants trust. Keep the publisher role distinct from application-message signer roles.
-- Do not add an unconditional trust verifier callback.
+- Do not add an unconditional trust verifier callback. The only accept-all callback allowed is `engine.SetCmdSec` validation of forwarder management (route announce) responses; context, certificate and application Data validation must never use one.
 - Do not weaken `semantic.Policy.Validate`: raw required-field presence, closed structs, duplicate-key rejection, typed names, `_` and `%5F` handling, and policy overlap/ambiguity rejection are covered by the external verify-tests module.
+- Example configs are strict YAML; placeholder values and unknown fields must be rejected before any network use. Keep `publisher.yaml`, `peer.yaml`, `enroll.yaml`, and `*.local.yaml` untracked.
+- The config-driven publisher is the only component that reads context CUE files; peers fetch contexts by name and never read schema files or embed context bytes. A configured routable prefix is applied to both the stored/announced Data name and the CUE-declared name; LVS and policy must authorize the resulting prefixed names.
 - Enrollment is one identity `/ndn/<domain>` per invocation. Keep `ChallengeDns` callback semantics exact: validate `_ndncert-challenge.<domain>` record names, create once for `need-record`, never create for `wrong-record`, and answer `"ready"` only after joined TXT resolution exactly equals the expected value.
 - Enrollment TXT writes are constrained to that single name; never delete pre-existing records or anything not created by the current run. Always clean up created server IDs with a fresh bounded context on success and failure.
 - Never log Cloudflare tokens, zone IDs, request headers/response bodies, or raw config; scrub Cloudflare HTTP errors. Validate config placeholders before network use. Verify issued certificate name, key, identity, and chain to the configured root before saving to the keychain.
 
 ## Current status and next steps
 
-Checkpoint 1 provides context publish/fetch, external verification tests, local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Checkpoint 3 replaces the example contexts with simulator-matched schemas; every simulator fixture for a modelled message validates in the external verify-tests module. Next steps: policy rules and LVS authorization for the newer contexts, and a final cleanup of examples and docs.
+Checkpoints 1–4 are done. Checkpoint 1 provides context publish/fetch, external verification tests, the local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Checkpoint 3 replaces the example contexts with simulator-matched schemas; every simulator fixture for a modelled message validates in the external verify-tests module. Checkpoint 4 adds application policy rules and LVS role authorization for all seven contexts, the config-driven publisher and peer commands with placeholder-only example configs, and updated docs.
+
+Known follow-ups: remaining unmodelled simulator messages (replies, notifications, and plan updates), and the Testbed root certificate expiring 2026-12-31.
