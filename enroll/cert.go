@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"fmt"
 	"os"
-	"time"
 
 	enc "github.com/named-data/ndnd/std/encoding"
 	"github.com/named-data/ndnd/std/ndn"
@@ -12,17 +11,6 @@ import (
 	"github.com/named-data/ndnd/std/security"
 	"github.com/named-data/ndnd/std/security/signer"
 )
-
-const (
-	maxCertificateChainDepth   = 4
-	maxCertificateFetchRetries = 3
-	certificateFetchLifetime   = 3 * time.Second
-)
-
-// CertificateFetchFunc fetches a certificate Data wire by its key name.
-type CertificateFetchFunc func(name enc.Name) ([]byte, error)
-
-type certificateFetcher func(name enc.Name) (*certEntry, error)
 
 type certEntry struct {
 	data     ndn.Data
@@ -95,39 +83,17 @@ func loadRootCertificate(path string) (*certEntry, error) {
 	return nil, fmt.Errorf("enroll: CA root certificate file contains no certificate")
 }
 
-func parseCertificateBundle(content []byte) []*certEntry {
-	if len(content) == 0 {
-		return nil
-	}
-	if content[0] == 0x06 {
-		entry, err := parseCertificate(content)
-		if err != nil {
-			return nil
-		}
-		return []*certEntry{entry}
-	}
-	var entries []*certEntry
-	for _, wire := range security.PemDecode(content) {
-		entry, err := parseCertificate(wire)
-		if err != nil {
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	return entries
-}
-
 // VerifyIssuedCertificate parses and verifies an issued certificate against the
-// configured root, fetching any missing issuer certificate by key name with fetch.
-// It applies the same identity, key, public key, validity, and chain checks used by Run.
+// configured root. It requires the issued certificate to be signed by the root,
+// with a key locator naming either the root key name or the exact root
+// certificate name, and applies the same identity, key, public key, validity,
+// and signature checks used by Run.
 func VerifyIssuedCertificate(
 	rootWire []byte,
 	issuedWire []byte,
-	intermediateWires [][]byte,
 	expectedIdentity enc.Name,
 	expectedKey enc.Name,
 	expectedPub []byte,
-	fetch CertificateFetchFunc,
 ) error {
 	root, err := parseCertificate(rootWire)
 	if err != nil {
@@ -137,39 +103,15 @@ func VerifyIssuedCertificate(
 	if err != nil {
 		return fmt.Errorf("issued certificate is invalid: %w", err)
 	}
-	intermediates := make([]*certEntry, 0, len(intermediateWires))
-	for _, wire := range intermediateWires {
-		entry, err := parseCertificate(wire)
-		if err != nil {
-			return fmt.Errorf("intermediate certificate is invalid: %w", err)
-		}
-		intermediates = append(intermediates, entry)
-	}
-	var certFetch certificateFetcher
-	if fetch != nil {
-		certFetch = func(name enc.Name) (*certEntry, error) {
-			wire, err := fetch(name)
-			if err != nil {
-				return nil, err
-			}
-			entry, err := parseCertificate(wire)
-			if err != nil {
-				return nil, err
-			}
-			return entry, nil
-		}
-	}
-	return verifyIssuedCertificate(root, intermediates, issued, expectedIdentity, expectedKey, expectedPub, certFetch)
+	return verifyIssuedCertificate(root, issued, expectedIdentity, expectedKey, expectedPub)
 }
 
 func verifyIssuedCertificate(
 	root *certEntry,
-	intermediates []*certEntry,
 	issued *certEntry,
 	expectedIdentity enc.Name,
 	expectedKey enc.Name,
 	expectedPub []byte,
-	fetch certificateFetcher,
 ) error {
 	if root == nil || issued == nil {
 		return fmt.Errorf("missing certificate")
@@ -196,124 +138,25 @@ func verifyIssuedCertificate(
 	if !bytes.Equal(issued.data.Content().Join(), expectedPub) {
 		return fmt.Errorf("issued certificate public key does not match the generated key")
 	}
-	if issued.data.Signature() == nil || len(issued.data.Signature().SigValue()) == 0 {
+	sig := issued.data.Signature()
+	if sig == nil || len(sig.SigValue()) == 0 {
 		return fmt.Errorf("issued certificate has no signature")
 	}
 	if security.CertIsExpired(issued.data) {
 		return fmt.Errorf("issued certificate is expired or not yet valid")
 	}
-
-	certs := map[string]*certEntry{}
-	certs[root.keyName.TlvStr()] = root
-	for _, intermediate := range intermediates {
-		if intermediate == nil || intermediate.keyName.Equal(root.keyName) {
-			continue
-		}
-		key := intermediate.keyName.TlvStr()
-		if _, exists := certs[key]; !exists {
-			certs[key] = intermediate
-		}
+	locator := sig.KeyName()
+	if len(locator) == 0 {
+		return fmt.Errorf("issued certificate has no key locator; expected CA root key %s or certificate %s", root.keyName.String(), root.data.Name().String())
 	}
-	visited := map[string]bool{}
-	if err := verifyCertEntry(root, certs, issued, visited, maxCertificateChainDepth, fetch); err != nil {
-		return err
+	if !locator.Equal(root.keyName) && !locator.Equal(root.data.Name()) {
+		return fmt.Errorf("issued certificate key locator %s does not match CA root key %s or certificate %s", locator.String(), root.keyName.String(), root.data.Name().String())
+	}
+	valid, err := signer.ValidateData(issued.data, issued.covered, root.data)
+	if err != nil || !valid {
+		return fmt.Errorf("issued certificate key locator %s is not validly signed by the configured CA root", locator.String())
 	}
 	return nil
-}
-
-func normalizeKeyLocator(name enc.Name) (enc.Name, bool, error) {
-	locator := name
-	if len(locator) > 0 && locator.At(-1).Typ == enc.TypeImplicitSha256DigestComponent {
-		locator = locator.Prefix(-1)
-	}
-	for i := len(locator) - 2; i >= 0; i-- {
-		comp := locator.At(i)
-		if comp.String() == "KEY" || comp.IsKeyword("KEY") {
-			return locator.Prefix(i + 2).Clone(), len(locator) > i+2, nil
-		}
-	}
-	return nil, false, fmt.Errorf("key locator does not contain a key name")
-}
-
-func verifyCertEntry(root *certEntry, certs map[string]*certEntry, entry *certEntry, visited map[string]bool, depth int, fetch certificateFetcher) error {
-	if entry == nil {
-		return fmt.Errorf("missing certificate in chain")
-	}
-	if security.CertIsExpired(entry.data) {
-		return fmt.Errorf("certificate %s is expired or not yet valid", entry.keyName.String())
-	}
-	sig := entry.data.Signature()
-	if sig == nil || len(sig.SigValue()) == 0 {
-		return fmt.Errorf("certificate %s has no signature", entry.keyName.String())
-	}
-	issuerLocator := sig.KeyName()
-	if len(issuerLocator) == 0 {
-		return fmt.Errorf("certificate %s has no key locator", entry.keyName.String())
-	}
-	issuerKey, locatorIsCert := issuerLocator, false
-	if issuerLocator.Equal(root.data.Name()) {
-		issuerKey = root.keyName.Clone()
-		locatorIsCert = true
-	} else {
-		var err error
-		issuerKey, locatorIsCert, err = normalizeKeyLocator(issuerLocator)
-		if err != nil {
-			return fmt.Errorf("certificate %s has invalid key locator %s: %v", entry.keyName.String(), issuerLocator.String(), err)
-		}
-	}
-	if issuerKey.Equal(entry.keyName) {
-		if entry.keyName.Equal(root.keyName) {
-			return nil
-		}
-		return fmt.Errorf("certificate %s is self-signed but is not the configured CA root", entry.keyName.String())
-	}
-	if issuerKey.Equal(root.keyName) {
-		valid, err := signer.ValidateData(entry.data, entry.covered, root.data)
-		if err != nil || !valid {
-			return fmt.Errorf("certificate %s is not validly signed by the configured CA root", entry.keyName.String())
-		}
-		return nil
-	}
-
-	if depth <= 0 {
-		return fmt.Errorf("certificate %s missing issuer certificate %s: chain exceeds maximum depth of %d", entry.keyName.String(), issuerLocator.String(), maxCertificateChainDepth)
-	}
-	issuer, ok := certs[issuerKey.TlvStr()]
-	if ok && locatorIsCert && !issuer.data.Name().Equal(issuerLocator) {
-		ok = false
-	}
-	if !ok {
-		if fetch == nil {
-			return fmt.Errorf("certificate %s missing issuer certificate %s", entry.keyName.String(), issuerLocator.String())
-		}
-		fetched, err := fetch(issuerKey)
-		if err != nil {
-			return fmt.Errorf("certificate %s missing issuer certificate %s: %w", entry.keyName.String(), issuerLocator.String(), err)
-		}
-		if fetched == nil {
-			return fmt.Errorf("certificate %s missing issuer certificate %s: empty certificate", entry.keyName.String(), issuerLocator.String())
-		}
-		if !fetched.keyName.Equal(issuerKey) {
-			return fmt.Errorf("certificate %s missing issuer certificate %s: fetched certificate is for %s", entry.keyName.String(), issuerLocator.String(), fetched.keyName.String())
-		}
-		if locatorIsCert && !fetched.data.Name().Equal(issuerLocator) {
-			return fmt.Errorf("certificate %s missing issuer certificate %s: fetched certificate %s does not match key locator", entry.keyName.String(), issuerLocator.String(), fetched.data.Name().String())
-		}
-		certs[issuerKey.TlvStr()] = fetched
-		issuer = fetched
-	}
-	if security.CertIsExpired(issuer.data) {
-		return fmt.Errorf("issuer certificate %s is expired or not yet valid (for certificate %s)", issuer.keyName.String(), entry.keyName.String())
-	}
-	valid, err := signer.ValidateData(entry.data, entry.covered, issuer.data)
-	if err != nil || !valid {
-		return fmt.Errorf("certificate %s is not validly signed by issuer %s", entry.keyName.String(), issuer.keyName.String())
-	}
-	if visited[issuer.keyName.TlvStr()] {
-		return fmt.Errorf("certificate chain contains a loop at %s", issuer.keyName.String())
-	}
-	visited[issuer.keyName.TlvStr()] = true
-	return verifyCertEntry(root, certs, issuer, visited, depth-1, fetch)
 }
 
 func findValidCertificate(kc ndn.KeyChain, root *certEntry, identity enc.Name) (enc.Name, bool) {
@@ -342,7 +185,7 @@ func findValidCertificate(kc ndn.KeyChain, root *certEntry, identity enc.Name) (
 				if err != nil {
 					continue
 				}
-				if err := verifyIssuedCertificate(root, nil, entry, identity, key.KeyName(), pub, nil); err != nil {
+				if err := verifyIssuedCertificate(root, entry, identity, key.KeyName(), pub); err != nil {
 					continue
 				}
 				return entry.data.Name().Clone(), true

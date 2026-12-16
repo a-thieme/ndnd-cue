@@ -104,7 +104,7 @@ To enroll one identity `/ndn/<domain>` through the configured CA, copy `enroll.e
 go run ./cmd/enroll -config enroll.yaml
 ```
 
-Enrollment uses stock NDNCERT DNS-01, writes only the TXT record at `_ndncert-challenge.<domain>` through Cloudflare, confirms exact TXT resolution, and deletes only server IDs it created, on success and failure. It validates the issued certificate against the configured CA root and generated key before saving to the keychain. Missing issuer certificates are fetched over NDN by key-locator name (depth at most 4) and each is verified to the configured root before use; the certificate is inserted before the key. TLS is required on production endpoints (`wss://`, `https://`).
+Enrollment uses stock NDNCERT DNS-01, writes only the TXT record at `_ndncert-challenge.<domain>` through Cloudflare, confirms exact TXT resolution, and deletes only server IDs it created, on success and failure. It validates the issued certificate identity, key, public key, validity, and signature directly against the configured CA root before saving to the keychain; the certificate is inserted before the key. TLS is required on production endpoints (`wss://`, `https://`).
 
 Key locators may be a key name or a full certificate name (NDN Testbed certificates use the latter). Both the enrollment verifier and the context fetcher accept either form; a full certificate name must equal the resolved certificate's name exactly.
 

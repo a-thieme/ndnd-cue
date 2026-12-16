@@ -13,14 +13,11 @@ import (
 	"github.com/named-data/ndnd/std/engine"
 	"github.com/named-data/ndnd/std/engine/face"
 	"github.com/named-data/ndnd/std/ndn"
-	"github.com/named-data/ndnd/std/object"
 	"github.com/named-data/ndnd/std/object/storage"
 	"github.com/named-data/ndnd/std/security"
 	"github.com/named-data/ndnd/std/security/keychain"
 	"github.com/named-data/ndnd/std/security/ndncert"
-	"github.com/named-data/ndnd/std/security/ndncert/tlv"
 	sig "github.com/named-data/ndnd/std/security/signer"
-	"github.com/named-data/ndnd/std/types/optional"
 )
 
 // Result reports an enrollment or an existing valid certificate.
@@ -134,9 +131,12 @@ func Run(ctx context.Context, cfg *Config) (result *Result, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("enroll: generate identity key: %w", err)
 	}
+	keyPub, err := keySigner.Public()
+	if err != nil {
+		return nil, fmt.Errorf("enroll: cannot read generated key public key")
+	}
 	client.SetSigner(keySigner)
 
-	var intermediates []*certEntry
 	dnsChallenge := &ndncert.ChallengeDns{
 		DomainCallback: func(string) string {
 			return normalized.Domain
@@ -146,12 +146,6 @@ func Run(ctx context.Context, cfg *Config) (result *Result, err error) {
 	args := ndncert.RequestCertArgs{
 		Challenge:    dnsChallenge,
 		DisableProbe: true,
-		OnProfile: func(profile *tlv.CaProfile) error {
-			if profile != nil && len(profile.CaCert) > 0 {
-				intermediates = parseCertificateBundle(profile.CaCert.Join())
-			}
-			return nil
-		},
 		OnChooseKey: func([]enc.Name) int {
 			return 0
 		},
@@ -197,10 +191,6 @@ func Run(ctx context.Context, cfg *Config) (result *Result, err error) {
 	if !certResult.Signer.KeyName().Equal(keyName) {
 		return nil, fmt.Errorf("enroll: NDNCERT returned a certificate for a different key")
 	}
-	issuedPub, err := certResult.Signer.Public()
-	if err != nil {
-		return nil, fmt.Errorf("enroll: cannot read issued key public key")
-	}
 	issuedWire := certResult.CertWire.Join()
 	issued, err := parseCertificate(issuedWire)
 	if err != nil {
@@ -209,12 +199,7 @@ func Run(ctx context.Context, cfg *Config) (result *Result, err error) {
 	if certResult.CertData != nil && !certResult.CertData.Name().Equal(issued.data.Name()) {
 		return nil, fmt.Errorf("enroll: issued certificate name mismatch")
 	}
-	var certStore ndn.Store
-	if existingKC != nil {
-		certStore = existingKC.Store()
-	}
-	certFetcher := makeEngineCertificateFetcher(runCtx, ndnEngine, certStore)
-	if err := verifyIssuedCertificate(root, intermediates, issued, identity, keyName, issuedPub, certFetcher); err != nil {
+	if err := verifyIssuedCertificate(root, issued, identity, keyName, keyPub); err != nil {
 		return nil, fmt.Errorf("enroll: verify issued certificate: %w", err)
 	}
 
@@ -242,68 +227,6 @@ func Run(ctx context.Context, cfg *Config) (result *Result, err error) {
 		KeychainDir: normalized.KeychainDir,
 		Reused:      false,
 	}, nil
-}
-
-func makeEngineCertificateFetcher(ctx context.Context, ndnEngine ndn.Engine, store ndn.Store) certificateFetcher {
-	return func(name enc.Name) (*certEntry, error) {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		lifetime := certificateFetchLifetime
-		if deadline, ok := ctx.Deadline(); ok {
-			remaining := time.Until(deadline)
-			if remaining <= 0 {
-				return nil, context.DeadlineExceeded
-			}
-			if remaining < lifetime {
-				lifetime = remaining
-			}
-		}
-		result := make(chan ndn.ExpressCallbackArgs, 1)
-		object.ExpressR(ndnEngine, ndn.ExpressRArgs{
-			Name: name,
-			Config: &ndn.InterestConfig{
-				CanBePrefix: true,
-				MustBeFresh: true,
-				Lifetime:    optional.Some(lifetime),
-			},
-			Retries:  maxCertificateFetchRetries,
-			TryStore: store,
-			Callback: func(args ndn.ExpressCallbackArgs) {
-				result <- args
-			},
-		})
-		timer := time.NewTimer(time.Duration(maxCertificateFetchRetries+2)*lifetime + time.Second)
-		defer timer.Stop()
-		select {
-		case args := <-result:
-			if args.Error != nil {
-				return nil, fmt.Errorf("fetch certificate %s: %w", name.String(), args.Error)
-			}
-			if args.Result != ndn.InterestResultData {
-				return nil, fmt.Errorf("fetch certificate %s: result %s", name.String(), args.Result.String())
-			}
-			if args.Data == nil {
-				return nil, fmt.Errorf("fetch certificate %s: nil Data", name.String())
-			}
-			raw := args.RawData.Join()
-			if len(raw) == 0 {
-				return nil, fmt.Errorf("fetch certificate %s: missing wire data", name.String())
-			}
-			entry, err := parseCertificate(raw)
-			if err != nil {
-				return nil, fmt.Errorf("fetch certificate %s: %w", name.String(), err)
-			}
-			if !entry.keyName.Equal(name) {
-				return nil, fmt.Errorf("fetch certificate %s: received certificate for key %s", name.String(), entry.keyName.String())
-			}
-			return entry, nil
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-timer.C:
-			return nil, fmt.Errorf("fetch certificate %s: timed out", name.String())
-		}
-	}
 }
 
 func openExistingKeychain(dir string) (ndn.KeyChain, bool, error) {
