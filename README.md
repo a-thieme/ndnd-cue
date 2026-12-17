@@ -8,7 +8,7 @@ Run the self-contained local demo (requires Go 1.26+ and `ndnd` on `PATH`):
 go run ./examples/local
 ```
 
-The local example starts a private forwarder, publishes the seven example contexts, bootstraps producer and consumer peers by context name only, prints accepted and rejected outcomes, and cleans up.
+The local example starts a private forwarder, publishes the seven example contexts, has producer and consumer peers fetch contexts by name only, prints accepted and rejected outcomes, and cleans up.
 
 ## Local validation for non-Go agents
 
@@ -39,7 +39,7 @@ cp peer.example.yaml peer.yaml             # edit placeholders (mode produce/con
 go run ./examples/peer -config peer.yaml
 ```
 
-`examples/publisher` publishes the configured context files, announces their prefixes, serves until interrupted, and withdraws on exit. `examples/peer` bootstraps contexts by name, then either produces and serves one Data packet (`produce`, with a JSON seed file) or fetches, validates, and prints one message (`consume`). Placeholder configs are rejected before network use.
+`examples/publisher` publishes the configured context files, announces their prefixes, serves until interrupted, and withdraws on exit. `examples/peer` fetches contexts by name, then either produces and serves one Data packet (`produce`, with a JSON seed file) or fetches, validates, and prints one message (`consume`). Placeholder configs are rejected before network use.
 
 To enroll one identity `/ndn/<domain>`, copy `enroll.example.yaml` to the ignored `enroll.yaml`, replace every placeholder, and run:
 

@@ -8,7 +8,7 @@ Orientation for coding agents working on `ndnd-cue`.
 
 - **Publisher** reads context CUE files, extracts each `name` field, and signs one immutable context Data per context. Its Content is the exact CUE source bytes. One context version is one byte string.
 - **Producer peer** is an application participant. It fetches contexts by name, builds its `semantic.Policy` from the application policy plus fetched contexts, generates typed payloads, and signs application Data with its application role.
-- **Consumer peer** is an application participant. It bootstraps the same way, authenticates received Data before using it, and validates the original Content against the resolved context.
+- **Consumer peer** is an application participant. It fetches contexts and builds its policy the same way, authenticates received Data before using it, and validates the original Content against the resolved context.
 
 The publisher role is distinct from application-message signer roles.
 
@@ -45,14 +45,14 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
 - `exchange/`: signed application Data exchange gates.
   - `MakeData(policy *semantic.Policy, name encoding.Name, seed []byte, signer ndn.Signer) (*ndn.EncodedData, error)`
   - `Receive(policy *semantic.Policy, expected encoding.Name, data ndn.Data, covered encoding.Wire, verify func(ndn.Data, encoding.Wire) error) ([]byte, error)`
-- `context/`: context publishing, trust verification, fetching, and peer bootstrap.
+- `context/`: context publishing, trust verification, fetching, and policy context fetching.
   - `NewPublisher(signer ndn.Signer) (*Publisher, error)`
   - `(*Publisher).PublishFiles(paths ...string) ([]Published, error)`
   - `type FetchFunc func(name encoding.Name, canBePrefix bool) (ndn.Data, encoding.Wire, error)`
   - `NewFetcher(anchor ndn.Data, lvsTLV []byte, fetch FetchFunc) (*Fetcher, error)`
   - `(*Fetcher).Verify(data ndn.Data, covered encoding.Wire) error`
   - `(*Fetcher).Fetch(name encoding.Name) ([]byte, error)`
-  - `Bootstrap(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
+  - `FetchContexts(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
   - Errors: `ErrUntrusted`, `ErrSignature`, `ErrSchema`, `ErrName`, `ErrContext`
 - `examples/`: context CUE files, `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, the self-contained `local/` demo, the config-driven `publisher/` and `peer/` commands, shared config loading/validation in `config/`, and shared runtime helpers in `internal/runner/`. Each context matches an agent-to-agent JSON message in Syldavian/Robot-UAV-Simulator (`main` 0e8d152a, `drone` d076fff8); each file's header cites the simulator source it follows.
 
@@ -94,7 +94,7 @@ From the repository root, the local demo is self-contained:
 go run ./examples/local
 ```
 
-The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each bootstrap contexts by name only through the forwarder. It prints one line per accepted or rejected outcome (seven accepted context messages and four rejections), cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
+The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each fetch contexts by name only through the forwarder. It prints one line per accepted or rejected outcome (seven accepted context messages and four rejections), cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
 
 For a real forwarder or Testbed WSS face, copy the examples to ignored local configs, fill in the placeholders, and run:
 
@@ -106,7 +106,7 @@ cp peer.example.yaml peer.yaml
 go run ./examples/peer -config peer.yaml
 ```
 
-`examples/publisher` publishes every `context_files` entry under its CUE-declared name (or under the optional `routable_prefix` prepended to the declared name), stores its signer certificate, announces the `Expose` prefixes with `OnError`, serves until interrupted, and withdraws on exit. `examples/peer` loads the keychain identity, trust anchor, compiled LVS schema, and application policy, bootstraps contexts by name through the configured forwarder, and then either:
+`examples/publisher` publishes every `context_files` entry under its CUE-declared name (or under the optional `routable_prefix` prepended to the declared name), stores its signer certificate, announces the `Expose` prefixes with `OnError`, serves until interrupted, and withdraws on exit. `examples/peer` loads the keychain identity, trust anchor, compiled LVS schema, and application policy, fetches contexts by name through the configured forwarder, and then either:
 
 - `mode: produce`: reads the JSON seed file, calls `exchange.MakeData` for `data_name` using `signer_identity`, serves the Data and its certificate, and prints the data name until interrupted (withdrawing on exit).
 - `mode: consume`: fetches `data_name`, calls `exchange.Receive` with the fetcher verifier, and prints the validated JSON or a rejection layer with non-zero exit.

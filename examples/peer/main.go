@@ -94,7 +94,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	policy, err := context.Bootstrap(fetcher, policyBytes)
+	policy, err := context.FetchContexts(fetcher, policyBytes)
 	if err != nil {
 		return &rejectionError{layer: rejectionLayer(err), err: err}
 	}

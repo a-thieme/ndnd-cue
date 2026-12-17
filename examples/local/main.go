@@ -158,9 +158,9 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	producerPolicy, err := ndcontext.Bootstrap(producerFetcher, policyBytes)
+	producerPolicy, err := ndcontext.FetchContexts(producerFetcher, policyBytes)
 	if err != nil {
-		return fmt.Errorf("producer bootstrap: %w", err)
+		return fmt.Errorf("producer fetch contexts: %w", err)
 	}
 
 	names := make(map[string]enc.Name)
@@ -412,14 +412,14 @@ func run() error {
 		}
 	}
 
-	// Consumer peer: independently bootstraps contexts by name only.
+	// Consumer peer: independently fetches contexts by name only.
 	consumerFetcher, err := ndcontext.NewFetcher(creds.anchor, lvs, expressFetch(consumerEngine))
 	if err != nil {
 		return err
 	}
-	consumerPolicy, err := ndcontext.Bootstrap(consumerFetcher, policyBytes)
+	consumerPolicy, err := ndcontext.FetchContexts(consumerFetcher, policyBytes)
 	if err != nil {
-		return fmt.Errorf("consumer bootstrap: %w", err)
+		return fmt.Errorf("consumer fetch contexts: %w", err)
 	}
 
 	receive := func(name enc.Name) ([]byte, error) {
