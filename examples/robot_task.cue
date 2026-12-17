@@ -1,6 +1,6 @@
 // main 0e8d152a:pipeline/platforms/warehouse/coordinator.py, scout.py, manipulator.py, mission_types.py, pipeline/reference/baseline.py.
 
-name: "/semantic-context/robots/v=1"
+name: "/semantic-context/robot-tasks/v=1"
 
 #Order: {
 	bin_id!: string

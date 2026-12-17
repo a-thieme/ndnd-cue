@@ -10,6 +10,8 @@ go run ./examples/local
 
 The local example starts a private forwarder, publishes the seven example contexts, has producer and consumer peers fetch contexts by name only, prints accepted and rejected outcomes, and cleans up.
 
+The example policy maps `/a/command` and `/sim/robots/_/task` to `/semantic-context/robot-tasks/v=1`, defined in [examples/robot_task.cue](examples/robot_task.cue).
+
 ## Local validation for non-Go agents
 
 `cmd/semval` lets clients such as the Python robot simulator validate all seven message types without a forwarder. It loads `policy.cue` and context files locally and does not authenticate senders.

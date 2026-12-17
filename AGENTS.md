@@ -14,7 +14,7 @@ The publisher role is distinct from application-message signer roles.
 
 ## Naming conventions
 
-- Context names use `/semantic-context/<kind>/v=<n>`, for example `/semantic-context/robots/v=1`. `v=1` is an NDN typed version component, not a generic string component. Name equality is typed.
+- Context names use `/semantic-context/<kind>/v=<n>`, for example `/semantic-context/robot-tasks/v=1`. `v=1` is an NDN typed version component, not a generic string component. Name equality is typed.
 - Application policy CUE maps `data_name` to `context`. Rules match whole names and cannot overlap or be ambiguous.
 - In `data_name`, `_` matches exactly one typed component. `%5F` is a literal underscore; `%2A` is a literal asterisk.
 - The requested context name, fetched Data name, and CUE-declared `name` must be equal as typed NDN names.
@@ -58,7 +58,7 @@ Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Va
 
   | File | Context name | Simulator message |
   |---|---|---|
-  | `warehouse.cue` | `/semantic-context/robots/v=1` | coordinator → robot task (`main`) |
+  | `robot_task.cue` | `/semantic-context/robot-tasks/v=1` | coordinator → robot task (`main`) |
   | `robot_result.cue` | `/semantic-context/robot-results/v=1` | robot → coordinator result, success and error paths (`main`) |
   | `peer_message.cue` | `/semantic-context/peer-messages/v=1` | robot → robot peer message (`main`) |
   | `aerial.cue` | `/semantic-context/drones/v=1` | airlift or ferry order to a drone (`drone`) |
@@ -158,6 +158,6 @@ Local configs (`enroll.yaml`, `publisher.yaml`, `peer.yaml`, `*.local.yaml`), ke
 
 Checkpoints 1–4 are done. Checkpoint 1 provides context publish/fetch, external verification tests, the local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Checkpoint 3 replaces the example contexts with simulator-matched schemas; every simulator fixture for a modelled message validates in the external verify-tests module. Checkpoint 4 adds application policy rules and LVS role authorization for all seven contexts, the config-driven publisher and peer commands with placeholder-only example configs, and updated docs.
 
-`cmd/semval` supports all seven simulator message types. The policy maps both `/sim/robots/_/task` and `/a/command` to the robots context; the signed local demo still uses `/a/command`.
+`cmd/semval` supports all seven simulator message types. The policy maps both `/sim/robots/_/task` and `/a/command` to the robot-tasks context; the signed local demo still uses `/a/command`.
 
 Known follow-ups: remaining unmodelled simulator messages (replies, notifications, and plan updates), and the Testbed root certificate expiring 2026-12-31.

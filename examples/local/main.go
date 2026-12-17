@@ -87,7 +87,7 @@ func run() error {
 		return err
 	}
 	published, err := publisher.PublishFiles(
-		"examples/warehouse.cue",
+		"examples/robot_task.cue",
 		"examples/aerial.cue",
 		"examples/robot_result.cue",
 		"examples/peer_message.cue",
@@ -113,7 +113,7 @@ func run() error {
 			return err
 		}
 	}
-	warehouseSource := sources["/semantic-context/robots/v=1"]
+	robotTaskSource := sources["/semantic-context/robot-tasks/v=1"]
 	aerialSource := sources["/semantic-context/drones/v=1"]
 	for _, cert := range creds.certs {
 		if err := attachPrefix(publisherEngine, cert.name, cert.wire); err != nil {
@@ -125,7 +125,7 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	mismatchSource := []byte(strings.Replace(string(warehouseSource), "/semantic-context/robots/v=1", "/semantic-context/mismatch/v=2", 1))
+	mismatchSource := []byte(strings.Replace(string(robotTaskSource), "/semantic-context/robot-tasks/v=1", "/semantic-context/mismatch/v=2", 1))
 	if !bytes.Contains(mismatchSource, []byte("mismatch/v=2")) {
 		return fmt.Errorf("construct wrong-name context source")
 	}
@@ -445,7 +445,7 @@ func run() error {
 		wireName string
 		context  string
 	}{
-		{"/a/command", "/a/command", "/semantic-context/robots/v=1"},
+		{"/a/command", "/a/command", "/semantic-context/robot-tasks/v=1"},
 		{"/sim/drones/drone-1/dispatch", "/sim/drones/drone-1/dispatch", "/semantic-context/drones/v=1"},
 		{"/sim/robots/robot-1/result", "/sim/robots/robot-1/result", "/semantic-context/robot-results/v=1"},
 		{"/sim/robots/robot-1/peer", "/sim/robots/robot-1/peer", "/semantic-context/peer-messages/v=1"},
