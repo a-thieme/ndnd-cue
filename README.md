@@ -10,6 +10,25 @@ go run ./examples/local
 
 The local example starts a private forwarder, publishes the seven example contexts, bootstraps producer and consumer peers by context name only, prints accepted and rejected outcomes, and cleans up.
 
+## Local validation for non-Go agents
+
+`cmd/semval` lets clients such as the Python robot simulator validate all seven message types without a forwarder. It loads `policy.cue` and context files locally and does not authenticate senders.
+
+```sh
+go run ./cmd/semval serve --contexts examples
+```
+
+Send one JSON object per stdin line. Each stdout line contains `ok` and either the fields below or `kind` (`no_rule`, `invalid_json`, `schema`), `error`, and `context` (null if unresolved).
+
+| `op` | Other request fields | Success fields |
+|---|---|---|
+| `validate` | `data_name`, `content` (raw JSON as a string) | `context` |
+| `context` | `name` | `name`, `source` (exact CUE) |
+| `context_for` | `data_name` | `name`, `source` |
+| `list` | none | `rules`, `contexts` |
+
+## Network examples
+
 To run against your own forwarder or a Testbed WSS face, copy an example config to its ignored local name, replace every placeholder, and pass the local file:
 
 ```sh

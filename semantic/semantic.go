@@ -69,10 +69,16 @@ func (p *Policy) ValidateData(data ndn.Data) error {
 	return p.Validate(data.Name(), data.Content().Join())
 }
 
+// InvalidJSON distinguishes receive-side JSON errors from schema failures.
+type InvalidJSON struct{ Err error }
+
+func (e *InvalidJSON) Error() string { return "semantic: invalid payload JSON: " + e.Err.Error() }
+func (e *InvalidJSON) Unwrap() error { return e.Err }
+
 func (p *Policy) validateWithSchemaLocked(schema cue.Value, payload []byte) error {
 	dataValue, raw, err := p.compileJSONObject(payload)
 	if err != nil {
-		return fmt.Errorf("semantic: invalid payload JSON: %w", err)
+		return &InvalidJSON{Err: err}
 	}
 	unified := schema.Unify(dataValue)
 	if err := unified.Err(); err != nil {

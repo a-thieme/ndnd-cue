@@ -2,6 +2,7 @@
 // Full-length match only; "_" matches one component. Use %5F for a literal underscore.
 rules: [
 	{data_name: "/a/command", context: "/semantic-context/robots/v=1"},
+	{data_name: "/sim/robots/_/task", context: "/semantic-context/robots/v=1"},
 	{data_name: "/sim/drones/_/dispatch", context: "/semantic-context/drones/v=1"},
 	{data_name: "/sim/robots/_/result", context: "/semantic-context/robot-results/v=1"},
 	{data_name: "/sim/robots/_/peer", context: "/semantic-context/peer-messages/v=1"},

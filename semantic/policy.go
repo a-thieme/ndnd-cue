@@ -13,6 +13,7 @@ import (
 )
 
 type contextDef struct {
+	source  string
 	name    encoding.Name
 	payload cue.Value
 }
@@ -23,6 +24,7 @@ type ruleComponent struct {
 }
 
 type rule struct {
+	pattern  string
 	dataName []ruleComponent
 	context  encoding.Name
 	payload  cue.Value
@@ -123,10 +125,35 @@ func loadContext(runtime *cue.Context, path string, source []byte) (contextDef, 
 		return contextDef{}, fmt.Errorf("semantic: context %s #Payload must be a struct or union of structs", path)
 	}
 
-	return contextDef{name: name, payload: payload}, nil
+	return contextDef{name: name, payload: payload, source: string(source)}, nil
+}
+
+// Rule preserves the original policy pattern, including escaped literals.
+type Rule struct {
+	DataName string `json:"data_name"`
+	Context  string `json:"context"`
+}
+
+// Sources returns the exact context documents keyed by canonical name.
+func (p *Policy) Sources() map[string]string {
+	sources := make(map[string]string, len(p.contexts))
+	for _, def := range p.contexts {
+		sources[def.name.String()] = def.source
+	}
+	return sources
+}
+
+// Rules returns a copy of the rules in policy order.
+func (p *Policy) Rules() []Rule {
+	rules := make([]Rule, len(p.rules))
+	for i, r := range p.rules {
+		rules[i] = Rule{r.pattern, r.context.String()}
+	}
+	return rules
 }
 
 type parsedRule struct {
+	pattern     string
 	dataName    []ruleComponent
 	contextName encoding.Name
 }
@@ -183,7 +210,7 @@ func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parse
 				return nil, fmt.Errorf("semantic: policy %s rule %d overlaps rule %d", path, count, i+1)
 			}
 		}
-		rules = append(rules, parsedRule{dataName: dataName, contextName: contextName})
+		rules = append(rules, parsedRule{pattern: dataNameText, dataName: dataName, contextName: contextName})
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("semantic: policy %s has no rules", path)
@@ -202,6 +229,7 @@ func (p *Policy) loadPolicy(path string, source []byte) error {
 			return fmt.Errorf("semantic: policy %s rule %d references unknown context %q", path, i+1, parsed.contextName.String())
 		}
 		p.rules = append(p.rules, rule{
+			pattern:  parsed.pattern,
 			dataName: parsed.dataName,
 			context:  context.name,
 			payload:  context.payload,
