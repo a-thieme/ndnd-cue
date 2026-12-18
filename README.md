@@ -25,15 +25,15 @@ All 12 rules select `/semantic-context/robot-factory-floor/v=1`. Each rule also 
 | Data name under `/sim/robots/` | Message |
 |---|---|
 | `<robot>/task` | `#CarrierTask`, `#ObserverTask` or `#ArmTask` |
-| `<robot>/result` | `#CarrierReply`, `#ObserverResult` or `#ArmResult` (observer and arm results also carry peer answers) |
+| `<robot>/result` | `#CarrierReply`, `#ObserverReply` or `#ArmResult` (arm results also carry peer answers) |
 | `_/peer` | `#PeerMessage` |
 | `_/nack` | `#Nack` (semantic rejection reply) |
 
 `<robot>` stands for five literal IDs: `team1%5Fcarrier`, `team2%5Fcarrier`, `team1%5Fobserver`, `team2%5Fobserver`, `arm`. `_` matches one typed component, `%5F` is a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap.
 
-Read the context from the message selected by policy. `#CarrierTask` is a plain union of closed definitions written in place at the top of the context: `#GoTo`, `#LookAround`, `#ScanLabel`, `#ReportMove`, `#PickUpBin`, `#DropOffBin`, `#CheckStock`, `#CollectBin` and `#DeliverBin`. The `task` field says which one (`"task": "go_to"`), and each has only the fields that task needs (`x`, `y` inside the building and a unit-length `facing`). Carrier messages have no free text: a task is only structured values, and the receiving agent words its own instruction. `previous_failure` is a closed `#PreviousFailure` (`reason`, optional bin and slot, and a `violation` exactly when the reason is `rejected`). The carrier answers with one `#CarrierReply`: `status` is `succeeded` or `failed`, a `reason` is required exactly when it failed, and `bin_id` and `slot` are optional. A `#Nack` lists up to five `{path, reason}` violations and no error text; the sender re-validates its own message to read the CUE error locally. Telemetry (`transcript`, `provenance`, projected observations) is optional, bounded and kept apart under `_telemetry` near the bottom of the file. Because a task is one of a union, an invalid task is rejected with a violation list that is less specific than a single form's error. Observer, arm and peer messages keep the legacy `skill`/`subtask`/`detail`/`text` fields for now. A reply checks the robot's role, not equality of the exact robot ID with the name component.
+Read the context from the message selected by policy. Carrier and observer messages are hard-coded and minimal, written in place at the top of the context. `#CarrierTask` is a union of closed definitions discriminated by `task`: `#GoTo` (`x`, `y` on the floor, 0..23 by 0..14), `#PickUpBin` (`bin`, `slot`) and `#DropOffBin` (`bin`, `at` one of `DOCK`, `DOCK-2`, `WORKCELL`). A retry task may carry `previous_failure`, one of the carrier's failure results or `rejected`. The carrier answers `#CarrierReply`, `{result}` with `done`, `bin_not_found`, `wrong_bin`, `path_blocked` or `gripper_fault`. `#ObserverTask` is `#CheckSlot` (`slot`) or `#FindBin` (`bin`); `#ObserverReply` is `{result: "found", bin, slot}`, `{result: "empty_slot"}` or `{result: "not_found"}`. `#BinId` and `#SlotId` are fixed lists of the stage-2 world's 28 bins and 105 slots. Messages carry no free text, robot IDs or telemetry; the Data name and signature say who sent them. A `#Nack` is a list of up to five `{path, reason}` violations. Because a task is one of a union, a rejected task gets a vaguer CUE error and violation list than a single form would. Arm and peer messages keep the legacy `skill`/`subtask`/`detail`/`text` fields for now. A reply checks the robot's role, not equality of the exact robot ID with the name component.
 
-To add a carrier task, write a closed definition next to `#GoTo` with a `task!` literal and its fields, then add it to the `#CarrierTask` union (and to `#CarrierReport`'s `task` list). For a multi-step task, copy `#CollectBin` and update `#OperationalSkill`. Keep the bin and slot lists in sync with the stage-2 world.
+To add a carrier task, write a closed definition next to `#GoTo` with a `task!` literal and its fields, then add it to the `#CarrierTask` union. Keep the bin and slot lists in sync with the stage-2 world.
 
 ## Local validation for non-Go agents
 
@@ -46,7 +46,7 @@ go run ./cmd/semval serve --contexts examples
 Send one JSON object per stdin line. For example:
 
 ```json
-{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task\":\"scan_label\"}"}
+{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task\":\"go_to\",\"x\":12.2,\"y\":9.83}"}
 ```
 
 ```json

@@ -1,6 +1,5 @@
-// Stage-2 warehouse messages. policy.cue selects one of the eight definitions
-// below by Data name. In CUE, ! means required, ? optional, | either choice,
-// and & both constraints. A #definition closes a record to unlisted fields.
+// Stage-2 warehouse messages. policy.cue selects one definition below by Data name.
+// In CUE, ! means required, ? optional, | either choice, and & both constraints. A #definition closes a record to unlisted fields.
 // Sources: simulator semantic-context 39a1e245 and pipeline/scenarios/stage2_world.yaml (W).
 import (
 	"list"
@@ -10,133 +9,64 @@ import (
 
 name: "/semantic-context/robot-factory-floor/v=1"
 
-// What a coordinator can ask a carrier to do: exactly one of these. "task" says which.
-// Carrier tasks carry no free text: the carrier words its own instruction from the fields.
-#CarrierTask: #GoTo | #LookAround | #ScanLabel | #ReportMove | #PickUpBin | #DropOffBin |
-	#CheckStock | #CollectBin | #DeliverBin
+// What a coordinator can ask a carrier to do: exactly one of these.
+#CarrierTask: #GoTo | #PickUpBin | #DropOffBin
 
-// Drive to a spot on the factory floor, e.g. x: 12.2, y: 9.8 for the pickup.
+// Drive to a spot on the factory floor (metres), e.g. {task: "go_to", x: 12.2, y: 9.8}.
 #GoTo: {
 	task!:             "go_to"
-	x!:                #X // metres
-	y!:                #Y
-	facing!:           #Facing
-	near?:             #ReferenceIdentity // the bin or landmark being approached
-	previous_failure?: #PreviousFailure
-}
-
-// Look around, e.g. to confirm that the tote reached the arm.
-#LookAround: {
-	task!:             "look_around"
-	previous_failure?: #PreviousFailure
-}
-
-// Read the label on a bin, e.g. at level_m: 0.768 on the first board.
-#ScanLabel: {
-	task!:             "scan_label"
-	level_m?:          #LevelM
-	previous_failure?: #PreviousFailure
-}
-
-// Tell the warehouse management system (WMS) where a bin is, e.g. bin "9276" at "DOCK".
-#ReportMove: {
-	task!:             "report_move"
-	bin_id!:           #BinId
-	slot!:             #SlotId
-	previous_failure?: #PreviousFailure
-}
-
-// Pick up a bin that was seen (bin) or one at a spot (from): give exactly one.
-#PickUpBin: {
-	task!:             "pick_up_bin"
-	previous_failure?: #PreviousFailure
-	{bin!: #BaselineReference} | {from!: #Spot}
-}
-
-// Set the tote down, e.g. at x: 21, y: 4.3 on the floor of the workcell.
-#DropOffBin: {
-	task!:             "drop_off_bin"
 	x!:                #X
 	y!:                #Y
-	level_m!:          #LevelM // 0.768 for a shelf board
-	facing!:           #Facing
-	bin?:              #ReferenceIdentity
 	previous_failure?: #PreviousFailure
 }
 
-// Survey stock, e.g. check whether slot 1E2-F-2 is occupied.
-#CheckStock: {
-	task!:             "inspect_stock"
+// Pick up a bin from its shelf slot, e.g. {task: "pick_up_bin", bin: "9276", slot: "1E2-F-2"}.
+#PickUpBin: {
+	task!:             "pick_up_bin"
+	bin!:              #BinId  // the label the carrier should find there
+	slot!:             #SlotId // where the bin stands
 	previous_failure?: #PreviousFailure
-	operation!:        #CarrierOperation & {steps?: [
-		"Locate the source", "Navigate with traffic clearance", "Observe and report stock",
-	]}
 }
 
-// Fetch a bin from its recorded slot, e.g. collect bin 9276.
-#CollectBin: {
-	task!:             "collect_bin"
+// Put a bin down at a place, e.g. {task: "drop_off_bin", bin: "9276", at: "WORKCELL"}.
+#DropOffBin: {
+	task!:             "drop_off_bin"
+	bin!:              #BinId
+	at!:               #Place
 	previous_failure?: #PreviousFailure
-	operation!:        #CarrierOperation & {steps?: [
-		"Locate the source", "Navigate with clearance", "Scan the source level",
-		"Verify identity", "Request matching pick approval", "Load the tote",
-	]}
 }
 
-// Carry a loaded bin to its destination, e.g. deliver bin 9276 to WORKCELL.
-#DeliverBin: {
-	task!:             "deliver_bin"
-	previous_failure?: #PreviousFailure
-	operation!:        #CarrierOperation & {steps?: [
-		"Locate the destination", "Navigate with clearance", "Get drop approval",
-		"Set down the tote", "Report the verified move to the WMS",
-	]}
-}
-
-// What the carrier answers, e.g. {status: "failed", reason: "no_label", robot_id: "team1_carrier"}.
+// What the carrier answers, e.g. {result: "wrong_bin"}.
 #CarrierReply: {
-	status!:   "succeeded" | "failed"
-	robot_id!: #CarrierRobotId
-	bin_id?:   #BinId  // the bin the carrier found or handled
-	slot?:     #SlotId // where it was
-	if status == "failed" {
-		reason!: #FailureReason
-	}
-	_telemetry
+	result!: "done" | "bin_not_found" | "wrong_bin" | "path_blocked" | "gripper_fault"
 }
 
-// Why a task failed. Each is a distinct condition the robot code tells apart (agent_policy.py).
-#FailureReason: "identity_mismatch" | "no_label" | "bin_not_found" | "blocked" | "unreachable" |
-	"destination_occupied" | "tool_failed" | "superseded" | "unresolved" | "protocol_fault" |
-	"internal_error"
+// Why the last attempt failed (a retry task carries this), or "rejected" if the message was refused.
+#PreviousFailure: "bin_not_found" | "wrong_bin" | "path_blocked" | "gripper_fault" | "rejected"
 
-// Why the last attempt failed, e.g. {reason: "no_label", slot: "1E2-F-2"}, or a refused
-// message, e.g. {reason: "rejected", violation: {message: "#CarrierTask", path: "slot", reason: "missing"}}.
-#PreviousFailure: {
-	reason!:  #FailureReason | "rejected"
-	bin_id?:  #BinId
-	slot?:    #SlotId
-	if reason == "rejected" {
-		violation!: {
-			message!: #MessageName
-			path!:    #FieldPath
-			reason!:  #Reason
-		}
-	}
+// What a coordinator can ask an observer to do.
+#ObserverTask: #CheckSlot | #FindBin
+
+// Look at one slot and read the label there, e.g. {task: "check_slot", slot: "1E2-F-2"}.
+#CheckSlot: {
+	task!: "check_slot"
+	slot!: #SlotId
 }
 
-// A rejected message gets a negative acknowledgement naming where and why, e.g.
-// {path: "slot", reason: "invalid_value"}. The sender re-validates what it sent to
-// read the CUE error locally; no error text travels (semantic.py).
+// Search for a bin, e.g. {task: "find_bin", bin: "9276"}.
+#FindBin: {
+	task!: "find_bin"
+	bin!:  #BinId
+}
+
+// What the observer answers, e.g. {result: "found", bin: "9276", slot: "1E2-F-3"}.
+#ObserverReply: {result!: "found", bin!: #BinId, slot!: #SlotId} |
+	{result!: "empty_slot" | "not_found"}
+
+// A refused message gets a negative acknowledgement listing what was wrong, e.g.
+// {violations: [{path: "slot", reason: "invalid_value"}]}. No error text travels.
 #Nack: {
-	ok!: false
-	nack!: {
-		type!:       "semantic-context-nack"
-		data_name!:  #RejectedName
-		context!:    "/semantic-context/robot-factory-floor/v=1"
-		message?:    #MessageName
-		violations!: [#Violation, ...#Violation] & list.MaxItems(5)
-	}
+	violations!: [#Violation, ...#Violation] & list.MaxItems(5)
 }
 
 // One broken rule, e.g. {path: "x", reason: "out_of_bounds"}.
@@ -151,66 +81,6 @@ name: "/semantic-context/robot-factory-floor/v=1"
 
 // A dotted field path, e.g. "operation.order.slot" or "teammates.0.agent_id".
 #FieldPath: =~"^(?:\\$|[A-Za-z_][A-Za-z0-9_]*(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}))*)$" & strings.MaxRunes(120)
-
-// A spot on the floor at shelf height, e.g. x: 1, y: 2, level_m: 0.
-#Spot: {
-	x!:       #X
-	y!:       #Y
-	level_m!: #LevelM
-}
-
-// Which way a wheeled robot faces, as the z and w parts of its rotation; they must be unit length.
-#Facing: {
-	qz!: #Qc
-	qw!: #Qc
-	_unit: qz*qz + qw*qw & >=0.999998 & <=1.000002
-}
-
-// The shared team job, e.g. mission-team1 revision 0 (mission_types.py:364-378).
-// The order says what to do; a command is kept only for an operator's own request
-// with no order, which is genuinely variable text.
-#CarrierOperation: {
-	mission_id!:       #MissionId
-	revision!:         #Count
-	order!:            #Order | null
-	destination!:      #Place
-	teammates!:        [...#Teammate] & list.MaxItems(5)
-	reports!:          [...#CarrierReport] & list.MaxItems(8)
-	camera_zone?:      #CameraZone
-	candidate?:        #Order
-	recorded_level_m?: #LevelM
-	steps?:            [...string] & list.MaxItems(6) // fixed instructions, listed by each task above
-	if order == null {
-		command?: #Text400
-	}
-	// Order and camera must agree with the destination (coordinator.py:991-1046).
-	if order != null {
-		destination: order.to
-	}
-	if camera_zone != _|_ {
-		destination: camera_zone
-	}
-}
-
-// An earlier outcome shared with the team, e.g. a scan that read no label (coordinator.py:938-947).
-#CarrierReport: {
-	task!:        "go_to" | "look_around" | "scan_label" | "report_move" | "pick_up_bin" |
-		"drop_off_bin" | "inspect_stock" | "collect_bin" | "deliver_bin"
-	agent_id!:    #AgentId
-	revision!:    #Count
-	status!:      "succeeded" | "failed" | null
-	reason?:      #FailureReason
-	tool_result?: #ToolResult
-}
-
-// Observers can inspect stock, e.g. skill: "scan", but cannot carry it.
-#ObserverTask: {
-	skill!: #ObserverSkill | error("invalid value \"\(skill)\": expected an observer skill")
-	#Task[skill]
-}
-
-// An observer reports a reading, e.g. robot_id: "team2_observer", skill: "scan".
-#ObserverResult: #Result & {robot_id!: #ObserverRobotId, skill!: #ObserverSkill | #Reply}
 
 // The fixed arm handles a handoff, e.g. skill: "grasp".
 #ArmTask: {
@@ -235,13 +105,10 @@ name: "/semantic-context/robot-factory-floor/v=1"
 // Skills are the actions advertised on each robot's card (cards.py:111-242).
 // An error(...) alternative replaces a long list of conflicts with one hint.
 
-// Mobile inspection actions, e.g. "navigate" to a shelf.
-#ObserverSkill: "observe" | "navigate" | "scan" | "report" | "inspect_stock"
-
 // Manipulator actions, e.g. "release" a tote.
 #ArmSkill: "observe" | "move_arm_to" | "grasp" | "release" | "receive_bin"
 
-// Observer and arm tasks keep the legacy forms: a skill, a mission task_id and a human
+// Arm tasks keep the legacy forms: a skill, a mission task_id and a human
 // instruction (subtask), with an optional retry explanation. Next round.
 // Look up just that skill, e.g. "move_arm_to" selects #MoveArmTo.
 _legacy: {
@@ -251,52 +118,17 @@ _legacy: {
 
 #Task: {
 	observe:     {_observe, _legacy}
-	navigate:    {_navigate, _legacy}
-	scan:        {_scan, _legacy}
-	report:      {_report, _legacy}
 	move_arm_to: #MoveArmTo
 	grasp:       #Grasp
 	release:     #Release
-
-	inspect_stock: #InspectStock
-	receive_bin:   #ReceiveBin
+	receive_bin: #ReceiveBin
 }
-
-// Single-tool tasks (coordinator.py:73-83; missions.py:15-22,64-145,198-241).
 
 // Look around, e.g. confirm that the tote reached the arm.
 _observe: {
 	skill!:            "observe"
 	task_id!:          #ObserveId
 	tool!:             "perceive"
-}
-
-// Drive to a world pose, e.g. [12, 9, 0, 0, 0, 0, 1] for pickup.
-_navigate: {
-	skill!:            "navigate"
-	task_id!:          #NavigateId
-	tool!:             "move_base_to"
-	execution_pose!:   #BasePose
-	frame_id!:         "world"
-	anchor?:           #ReferenceIdentity
-	_unit:             #Unit & {q: [execution_pose[3], execution_pose[4], execution_pose[5], execution_pose[6]]}
-}
-
-// Read a bin label, e.g. at level_m: 0.768 on the first board.
-_scan: {
-	skill!:            "scan"
-	task_id!:          "scan-bin"
-	tool!:             "scan_label"
-	level_m?:          #LevelM
-}
-
-// Update the warehouse management system (WMS), e.g. bin "9276" is at "DOCK".
-_report: {
-	skill!:            "report"
-	task_id!:          "report-move"
-	tool!:             "wms_report"
-	bin_id!:           #BinId
-	slot!:             #SlotId
 }
 
 // Move the gripper, e.g. to [21, 4.45, 0.58, 1, 0, 0, 0].
@@ -334,17 +166,6 @@ _report: {
 // Multi-step tasks carry an operation instead of a tool. If steps are supplied,
 // they must match the coordinator's instructions exactly (coordinator.py:1034-1046).
 
-// Survey inventory, e.g. check whether slot 1E2-F-2 is occupied (observer, legacy).
-#InspectStock: {
-	skill!:            "inspect_stock"
-	task_id!:          #InspectId
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
-	operation!:        #Operation & {steps?: [
-		"Locate the source", "Navigate with traffic clearance", "Observe and report stock",
-	]}
-}
-
 // Accept a handoff, e.g. lift the delivered tote at WORKCELL (arm, legacy).
 #ReceiveBin: {
 	skill!:            "receive_bin"
@@ -357,7 +178,7 @@ _report: {
 	]}
 }
 
-// The legacy team job for observers and the arm.
+// The legacy team job for the arm.
 #Operation: {
 	mission_id!:       #MissionId
 	command!:          #Text400
@@ -395,7 +216,7 @@ _report: {
 // Only multi-step objectives appear on the team roster (coordinator.py:999-1007).
 #OperationalSkill: "inspect_stock" | "collect_bin" | "deliver_bin" | "receive_bin"
 
-// The legacy report for observers and the arm.
+// The legacy report for the arm.
 #Report: {
 	task_id!:     #GenericTaskId
 	agent_id!:    #AgentId
@@ -410,7 +231,7 @@ _report: {
 	_telemetry
 	ok!:       bool
 	robot_id!: #RobotId
-	skill!:    #ObserverSkill | #ArmSkill | #Reply
+	skill!:    #ArmSkill | #Reply
 	detail!:   #Text4000
 }
 
@@ -517,12 +338,6 @@ _telemetry: {
 #TrafficPoint: [#X, #Y]
 // A position and orientation anywhere indoors, e.g. [7, 5, 0.4, 0, 0, 0, 1].
 #WorldPose: [#X, #Y, #Z, #Qc, #Qc, #Qc, #Qc]
-// A wheeled robot stays level, e.g. z = 0 (robot_server.py:52-60).
-#BasePose: [#X, #Y, #Zero, #Zero, #Zero, #Qc, #Qc]
-// The tote can be dropped on a shelf, e.g. z = 0.768.
-#DropPose: [#X, #Y, #LevelM, #Zero, #Zero, #Qc, #Qc]
-// A pick uses identity rotation [0, 0, 0, 1] (coordinator.py:1143).
-#PickPose: [#X, #Y, #LevelM, #Zero, #Zero, #Zero, #One]
 // Arm reach box: 0.85 m around [21, 5, 0.6], clipped at the floor (W:114-118, reachability.py:14).
 #ArmPose: [number & >=20.15 & <=21.85, number & >=4.15 & <=5.85, number & >=0 & <=1.45, #Qc, #Qc, #Qc, #Qc]
 
@@ -542,9 +357,7 @@ _telemetry: {
 	n: q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3] & >=0.999998 & <=1.000002
 }
 
-// Protobuf can send 0, 1 and whole counts as floats, e.g. 0.0, 1.0 and 14.0.
-#Zero:  number & >=0 & <=0
-#One:   number & >=1 & <=1
+// Protobuf can send whole counts as floats, e.g. 1.0 and 14.0.
 #Count: number & >=0 & <=1000 & math.MultipleOf(1)
 
 // Warehouse directory (W:68-114). A robot ID such as team1_carrier becomes
@@ -559,9 +372,8 @@ _telemetry: {
 #MissionId: "mission-team1" | "mission-team2"
 // Named rooms, e.g. "Main Aisle" (W:38-65).
 #RoomName: "Dock" | "Main Aisle" | "Charging" | "Aisle 1" | "Staging" | "Aisle 2" | "Workcell"
-// Delivery destination, e.g. "DOCK-2" (W:747-750). Match exactly one place
-// so a conflicting order reports the two destinations, not every alternative.
-#Place: matchN(1, ["DOCK", "DOCK-2", "WORKCELL"])
+// Where a bin can be delivered, e.g. "DOCK-2" (W:747-750).
+#Place: "DOCK" | "DOCK-2" | "WORKCELL"
 // Destinations with fixed cameras, e.g. "WORKCELL" (W:728-735).
 #CameraZone: "DOCK" | "WORKCELL"
 
@@ -603,25 +415,15 @@ _telemetry: {
 #GenericTaskId: =~"^[a-z][a-z0-9]*(?:-[a-z0-9]+){0,4}$" & strings.MaxRunes(40)
 // Surveys can be unnumbered or have one round suffix, e.g. "-2".
 #Rounds: ["", "-1", "-2", "-3", "-4", "-5", "-6", "-7", "-8", "-9"]
-// Stock check, e.g. "inspect-stock-2".
-#InspectId: or([for suffix in #Rounds {"inspect-stock\(suffix)"}]) |
-	error("expected inspect-stock, optionally followed by -1 through -9")
 // Observation, e.g. "observe-survey-1" or "confirm-handoff".
 #ObserveId: "confirm-handoff" | or([for suffix in #Rounds {"observe-survey\(suffix)"}]) |
 	error("expected confirm-handoff or an observe-survey task")
-// Drive to a pick, drop or survey point, e.g. "navigate-pickup".
-#NavigateId: "navigate-pickup" | "navigate-place" | or([for suffix in #Rounds {"navigate-survey\(suffix)"}]) |
-	error("expected navigate-pickup, navigate-place or a navigate-survey task")
 // Perception identifier, e.g. "bin_green_1".
 #EntityId: =~"^[A-Za-z0-9_.:-]{1,64}$"
 // Traffic request number, e.g. "route-12".
 #RouteId: =~"^route-[1-9][0-9]{0,3}$"
 // Peer conversation, e.g. "ep1-team1-carrier-peer-1".
 #ExchangeId: =~"^[A-Za-z0-9._-]{1,120}-peer-[1-9][0-9]{0,3}$"
-// Rejected Data name, e.g. "/sim/robots/team1%5Fcarrier/task".
-#RejectedName: =~"^/sim/robots/[A-Za-z0-9%]{1,40}/(?:task|peer|result)$"
-// Definition named in a rejection, e.g. "#CarrierTask".
-#MessageName: =~"^#[A-Za-z]{1,30}$"
 
 // Human text, e.g. "Scan again." Allow tabs and newlines but no other controls.
 // Require a non-space character. Each use below also limits Unicode length.
@@ -630,4 +432,4 @@ _telemetry: {
 #Text400:   #Text & strings.MaxRunes(400)   // command
 #Text1200:  #Text & strings.MaxRunes(1200)  // instruction or peer question
 #Text4000:  #Text & strings.MaxRunes(4000)  // outcome or retry explanation
-#Text20000: #Text & strings.MaxRunes(20000) // transcript entry or NACK
+#Text20000: #Text & strings.MaxRunes(20000) // transcript entry

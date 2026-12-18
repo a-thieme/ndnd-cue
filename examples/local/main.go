@@ -94,24 +94,18 @@ func run() error {
 		name, message, role, outcome, seed string
 	}{
 		{"/sim/robots/team1%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
-			"task":"go_to", "x":12.2, "y":9.83,
-			"facing":{"qz":0.7071067811865476, "qw":0.7071067811865476}}`},
+			"task":"go_to", "x":12.2, "y":9.83}`},
 		{"/sim/robots/team2%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
-			"task":"collect_bin",
-			"operation":{
-				"mission_id":"mission-team2", "revision":0.0,
-				"order":{"bin_id":"9276", "slot":"1E2-F-2", "to":"DOCK"}, "destination":"DOCK",
-				"teammates":[{"agent_id":"team2-observer", "objective":"inspect_stock"}], "reports":[]}}`},
+			"task":"pick_up_bin", "bin":"9276", "slot":"1E2-F-2"}`},
 		{"/sim/robots/team1%5Fcarrier/result", "#CarrierReply", "robot", accepted, `{
-			"status":"succeeded", "robot_id":"team1_carrier"}`},
+			"result":"done"}`},
 		{"/sim/robots/team1%5Fobserver/peer", "#PeerMessage", "robot", accepted, `{
 			"peer_message":{"from":"team1_carrier", "text":"Is that 9276?",
 			"exchange_id":"ep1-team1-carrier-peer-1", "mission_id":"mission-team1"}}`},
 		{"/sim/robots/team1%5Fobserver/task", "#ObserverTask", "coordinator", badSkill, `{
-			"task_id":"carry-bin", "skill":"carry", "tool":"pick_carry",
-			"pick_pose":[1.0,2.0,0.0,0.0,0.0,0.0,1.0], "subtask":"Pick up the bin."}`},
+			"task":"carry", "bin":"9276"}`},
 		{"/sim/robots/team2%5Fobserver/task", "#ObserverTask", "participant", badRole, `{
-			"task_id":"observe-survey", "skill":"observe", "tool":"perceive", "subtask":"Check stock."}`},
+			"task":"check_slot", "slot":"1E2-F-2"}`},
 	} {
 		name, err := enc.NameFromStr(example.name)
 		if err != nil {
@@ -147,7 +141,7 @@ func run() error {
 			ok = err == nil && len(content) > 0
 		case badSkill:
 			var cueErr cueerrors.Error
-			ok = content == nil && errors.As(err, &cueErr) && strings.Contains(err.Error(), `skill: invalid value "carry"`)
+			ok = content == nil && errors.As(err, &cueErr) && strings.Contains(err.Error(), "#ObserverTask: 2 errors in empty disjunction")
 		case badRole:
 			ok = content == nil && errors.Is(err, trust.ErrSchema)
 		}
