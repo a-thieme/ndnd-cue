@@ -14,7 +14,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"ndnd-cue/semantic"
+	"semantic-context/semantic"
 
 	cueerrors "cuelang.org/go/cue/errors"
 	"github.com/named-data/ndnd/std/encoding"

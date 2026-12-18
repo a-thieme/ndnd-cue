@@ -1,4 +1,4 @@
-module ndnd-cue
+module semantic-context
 
 go 1.26.0
 

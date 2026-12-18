@@ -1,6 +1,6 @@
-# ndnd-cue
+# semantic-context
 
-`ndnd-cue` carries JSON messages in signed NDN Data. A local CUE policy selects a message definition by Data name. The signature, certificate chain and LVS schema establish **who may sign that name**; CUE checks **what the message says**.
+`semantic-context` carries JSON messages in signed NDN Data. A local CUE policy selects a message definition by Data name. The signature, certificate chain and LVS schema establish **who may sign that name**; CUE checks **what the message says**.
 
 ## Try the signed exchange
 

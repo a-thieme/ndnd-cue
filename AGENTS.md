@@ -2,7 +2,7 @@
 
 ## Purpose and roles
 
-`ndnd-cue` carries CUE-typed JSON in signed NDN Data. Both peers configure their policies from local files:
+`semantic-context` carries CUE-typed JSON in signed NDN Data. Both peers configure their policies from local files:
 
 - A **producer** generates a concrete message from a JSON seed, signs the application Data with its role key, and serves the Data and its certificate.
 - A **consumer** requests a specific Data name, authenticates the packet, and validates its original Content against the selected message definition.

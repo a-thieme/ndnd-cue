@@ -10,11 +10,11 @@ import (
 	"strings"
 	"syscall"
 
-	"ndnd-cue/examples/config"
-	"ndnd-cue/examples/internal/runner"
-	"ndnd-cue/exchange"
-	"ndnd-cue/semantic"
-	"ndnd-cue/trust"
+	"semantic-context/examples/config"
+	"semantic-context/examples/internal/runner"
+	"semantic-context/exchange"
+	"semantic-context/semantic"
+	"semantic-context/trust"
 
 	cueerrors "cuelang.org/go/cue/errors"
 	enc "github.com/named-data/ndnd/std/encoding"

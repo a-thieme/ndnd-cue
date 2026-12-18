@@ -11,10 +11,10 @@ import (
 	"strings"
 	"time"
 
-	"ndnd-cue/examples/internal/runner"
-	"ndnd-cue/exchange"
-	"ndnd-cue/semantic"
-	"ndnd-cue/trust"
+	"semantic-context/examples/internal/runner"
+	"semantic-context/exchange"
+	"semantic-context/semantic"
+	"semantic-context/trust"
 
 	cueerrors "cuelang.org/go/cue/errors"
 	enc "github.com/named-data/ndnd/std/encoding"
@@ -216,7 +216,7 @@ func startForwarder() (string, func(), error) {
 	if _, err := exec.LookPath("ndnd"); err != nil {
 		return "", nil, fmt.Errorf("examples/local requires ndnd on PATH: %w", err)
 	}
-	dir, err := os.MkdirTemp("", "ndnd-cue-local-")
+	dir, err := os.MkdirTemp("", "semantic-context-local-")
 	if err != nil {
 		return "", nil, err
 	}

@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"ndnd-cue/enroll"
+	"semantic-context/enroll"
 )
 
 func main() {

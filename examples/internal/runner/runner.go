@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"ndnd-cue/trust"
+	"semantic-context/trust"
 
 	enc "github.com/named-data/ndnd/std/encoding"
 	"github.com/named-data/ndnd/std/engine"

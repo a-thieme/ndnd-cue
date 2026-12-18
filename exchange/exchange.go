@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 
-	"ndnd-cue/semantic"
+	"semantic-context/semantic"
 
 	enc "github.com/named-data/ndnd/std/encoding"
 	"github.com/named-data/ndnd/std/ndn"
