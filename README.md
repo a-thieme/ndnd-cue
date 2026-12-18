@@ -31,7 +31,9 @@ All 12 rules select `/semantic-context/robot-factory-floor/v=1`. Each rule also 
 
 `<robot>` stands for five literal IDs: `team1%5Fcarrier`, `team2%5Fcarrier`, `team1%5Fobserver`, `team2%5Fobserver`, `arm`. `_` matches one typed component, `%5F` is a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap.
 
-The context encodes the stage-2 warehouse, including the known bins, slots, role-specific skills, tool choices, pose bounds and projected tool observations. For example, a navigation task requires `move_base_to` and a planar pose inside the building. The result schema checks the robot's role, not equality of the exact robot ID with the name component.
+Read the context from the message selected by policy. For example, `#CarrierTask` checks the requested `skill` against the carrier's capabilities. `#Task[skill]` then looks up just one form: `navigate` selects `#Navigate`, which requires `move_base_to` and a planar pose inside the building. `subtask` explains the instruction in words. A result reports the outcome and may include projected observations, never raw telemetry. It checks the robot's role, not equality of the exact robot ID with the name component.
+
+To add a skill, copy a closed task form such as `#Scan`, set its skill, task ID, tool and fields, then register it in `#Task` and the appropriate role's skill list. Carriers inherit observer skills. For a multi-step objective, copy `#CollectBin` instead and update `#OperationalSkill`. The same role lists constrain results. Keep the bin and slot lists in sync with the stage-2 world.
 
 ## Local validation for non-Go agents
 
