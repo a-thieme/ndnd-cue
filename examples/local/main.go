@@ -94,17 +94,16 @@ func run() error {
 		name, message, role, outcome, seed string
 	}{
 		{"/sim/robots/team1%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
-			"task_id":"navigate-pickup", "skill":"navigate", "tool":"move_base_to",
-			"execution_pose":[12.2,9.83,0.0,0.0,0.0,0.7071067811865476,0.7071067811865476],
-			"frame_id":"world"}`},
+			"task":"go_to", "x":12.2, "y":9.83,
+			"facing":{"qz":0.7071067811865476, "qw":0.7071067811865476}}`},
 		{"/sim/robots/team2%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
-			"task_id":"collect-bin", "skill":"collect_bin",
+			"task":"collect_bin",
 			"operation":{
 				"mission_id":"mission-team2", "revision":0.0,
 				"order":{"bin_id":"9276", "slot":"1E2-F-2", "to":"DOCK"}, "destination":"DOCK",
 				"teammates":[{"agent_id":"team2-observer", "objective":"inspect_stock"}], "reports":[]}}`},
-		{"/sim/robots/team1%5Fcarrier/result", "#CarrierResult", "robot", accepted, `{
-			"ok":true, "robot_id":"team1_carrier", "skill":"navigate", "outcome":"done"}`},
+		{"/sim/robots/team1%5Fcarrier/result", "#CarrierReply", "robot", accepted, `{
+			"status":"succeeded", "robot_id":"team1_carrier"}`},
 		{"/sim/robots/team1%5Fobserver/peer", "#PeerMessage", "robot", accepted, `{
 			"peer_message":{"from":"team1_carrier", "text":"Is that 9276?",
 			"exchange_id":"ep1-team1-carrier-peer-1", "mission_id":"mission-team1"}}`},
