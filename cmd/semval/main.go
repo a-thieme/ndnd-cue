@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -36,6 +37,60 @@ type response map[string]any
 
 func failure(kind string, context any, message string) response {
 	return response{"ok": false, "kind": kind, "context": context, "error": message}
+}
+
+// A violation is the structured form of one CUE error: where and why, never the text.
+type violation struct {
+	Path   string `json:"path"`
+	Reason string `json:"reason"`
+}
+
+var fieldPath = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*(\.([A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}))*$`)
+
+// reasonOf classifies a CUE error message as one of the closed NACK reasons.
+func reasonOf(message string) string {
+	switch {
+	case strings.Contains(message, "field is required but not present"):
+		return "missing"
+	case strings.Contains(message, "field not allowed"):
+		return "not_allowed"
+	case strings.Contains(message, "mismatched types"):
+		return "wrong_type"
+	case strings.Contains(message, "out of bound"), strings.Contains(message, "incompatible list lengths"):
+		return "out_of_bounds"
+	case strings.Contains(message, "conflicting values"):
+		return "conflict"
+	}
+	return "invalid_value"
+}
+
+// violations lists up to five distinct (path, reason) pairs. The leading
+// definition name is dropped; "$" is the message root.
+func violations(err error) []violation {
+	var out []violation
+	seen := map[violation]bool{}
+	for _, e := range cueerrors.Errors(err) {
+		format, args := e.Msg()
+		path := strings.Join(e.Path(), ".")
+		if first, rest, ok := strings.Cut(path, "."); strings.HasPrefix(first, "#") {
+			path = rest
+			if !ok {
+				path = ""
+			}
+		}
+		if !fieldPath.MatchString(path) {
+			path = "$"
+		}
+		v := violation{path, reasonOf(fmt.Sprintf(format, args...))}
+		if !seen[v] && len(out) < 5 {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	if len(out) == 0 {
+		out = append(out, violation{"$", "invalid_value"})
+	}
+	return out
 }
 
 func (r *registry) source(name string) response {
@@ -90,14 +145,20 @@ func (r *registry) handle(line []byte) (out response) {
 		if err := r.policy.Validate(name, []byte(*req.Content)); err != nil {
 			var invalid *semantic.InvalidJSON
 			if errors.As(err, &invalid) {
-				return failure("invalid_json", context, err.Error())
+				out := failure("invalid_json", context, err.Error())
+				out["violations"] = []violation{{"$", "invalid_value"}}
+				return out
 			}
 			detail := err.Error()
 			var cueErr cueerrors.Error
+			bad := []violation{{"$", "invalid_value"}}
 			if errors.As(err, &cueErr) {
 				detail = strings.TrimSpace(cueerrors.Details(err, nil))
+				bad = violations(err)
 			}
-			return failure("schema", context, detail)
+			out := failure("schema", context, detail)
+			out["violations"] = bad
+			return out
 		}
 		return response{"ok": true, "context": context}
 	default:

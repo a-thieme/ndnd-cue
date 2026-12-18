@@ -96,15 +96,15 @@ func run() error {
 		{"/sim/robots/team1%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
 			"task_id":"navigate-pickup", "skill":"navigate", "tool":"move_base_to",
 			"execution_pose":[12.2,9.83,0.0,0.0,0.0,0.7071067811865476,0.7071067811865476],
-			"frame_id":"world", "subtask":"Drive to the pick face of slot 1E2-F-2."}`},
+			"frame_id":"world"}`},
 		{"/sim/robots/team2%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
-			"task_id":"collect-bin", "skill":"collect_bin", "subtask":"Collect bin 9276 from slot 1E2-F-2.",
+			"task_id":"collect-bin", "skill":"collect_bin",
 			"operation":{
-				"mission_id":"mission-team2", "revision":0.0, "command":"Bring bin 9276 to DOCK.",
+				"mission_id":"mission-team2", "revision":0.0,
 				"order":{"bin_id":"9276", "slot":"1E2-F-2", "to":"DOCK"}, "destination":"DOCK",
 				"teammates":[{"agent_id":"team2-observer", "objective":"inspect_stock"}], "reports":[]}}`},
 		{"/sim/robots/team1%5Fcarrier/result", "#CarrierResult", "robot", accepted, `{
-			"ok":true, "robot_id":"team1_carrier", "skill":"navigate", "detail":"Arrived at the pick face."}`},
+			"ok":true, "robot_id":"team1_carrier", "skill":"navigate", "outcome":"done"}`},
 		{"/sim/robots/team1%5Fobserver/peer", "#PeerMessage", "robot", accepted, `{
 			"peer_message":{"from":"team1_carrier", "text":"Is that 9276?",
 			"exchange_id":"ep1-team1-carrier-peer-1", "mission_id":"mission-team1"}}`},

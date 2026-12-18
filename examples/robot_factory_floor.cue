@@ -13,14 +13,19 @@ name: "/semantic-context/robot-factory-floor/v=1"
 // A task tells a robot what to do. Its skill selects one task form by name.
 // A result tells the sender what happened; a peer reply uses skill "answer".
 
-// Carriers can move totes, e.g. skill: "carry".
+// Carriers can move totes, e.g. skill: "carry". Carrier tasks carry no free text:
+// the receiving agent words its own instruction from these fields.
 #CarrierTask: {
 	skill!: #CarrierSkill | error("invalid value \"\(skill)\": expected a carrier skill")
-	#Task[skill]
+	#CarrierForm[skill]
 }
 
-// A carrier reports a move, e.g. robot_id: "team1_carrier", skill: "drop".
-#CarrierResult: #Result & {robot_id!: #CarrierRobotId, skill!: #CarrierSkill | #Reply}
+// A carrier reports a move, e.g. robot_id: "team1_carrier", skill: "drop", outcome: "done".
+// A reply to a peer (skill "answer") keeps the legacy result until the peer round.
+#CarrierResult: {
+	skill!: #CarrierSkill | #Reply | error("invalid value \"\(skill)\": expected a carrier skill, answer or unknown")
+	#CarrierReply[skill]
+}
 
 // Observers can inspect stock, e.g. skill: "scan", but cannot carry it.
 #ObserverTask: {
@@ -51,18 +56,32 @@ name: "/semantic-context/robot-factory-floor/v=1"
 	}
 }
 
-// A rejected message gets a negative acknowledgement, e.g. error: "slot: bad" (semantic.py).
+// A rejected message gets a negative acknowledgement naming where and why, e.g.
+// {path: "slot", reason: "invalid_value"}. The sender re-validates what it sent to
+// read the CUE error locally; no error text travels (semantic.py).
 #Nack: {
-	ok!:     false
-	detail!: #Text20000
+	ok!: false
 	nack!: {
-		type!:      "semantic-context-nack"
-		data_name!: #RejectedName
-		context!:   "/semantic-context/robot-factory-floor/v=1"
-		message?:   #MessageName
-		error!:     #Text20000
+		type!:       "semantic-context-nack"
+		data_name!:  #RejectedName
+		context!:    "/semantic-context/robot-factory-floor/v=1"
+		message?:    #MessageName
+		violations!: [#Violation, ...#Violation] & list.MaxItems(5)
 	}
 }
+
+// One broken rule, e.g. {path: "execution_pose.0", reason: "out_of_bounds"}.
+// "$" is the message itself; a leading definition name is dropped.
+#Violation: {
+	path!:   #FieldPath
+	reason!: #Reason
+}
+
+// Why a field was refused.
+#Reason: "missing" | "not_allowed" | "out_of_bounds" | "wrong_type" | "invalid_value" | "conflict"
+
+// A dotted field path, e.g. "operation.order.slot" or "teammates.0.agent_id".
+#FieldPath: =~"^(?:\\$|[A-Za-z_][A-Za-z0-9_]*(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}))*)$" & strings.MaxRunes(120)
 
 // Skills are the actions advertised on each robot's card (cards.py:111-242).
 // An error(...) alternative replaces a long list of conflicts with one hint.
@@ -76,44 +95,78 @@ name: "/semantic-context/robot-factory-floor/v=1"
 // Manipulator actions, e.g. "release" a tote.
 #ArmSkill: "observe" | "move_arm_to" | "grasp" | "release" | "receive_bin"
 
-// The coordinator sends a skill, a mission task_id and a human instruction
-// (subtask). A retry may explain the previous failure (coordinator.py:509-600).
-// Look up just that skill, e.g. "navigate" selects #Navigate. To add a skill,
-// copy a form, register it here and add it to the appropriate role lists.
+// A carrier task is a skill, a mission task_id and the structured values for that skill.
+// A retry names the previous failure (coordinator.py:509-600). "navigate" selects _navigate.
+// To add a skill, write a form, register it here and add it to the role lists.
+#CarrierForm: {
+	observe:       {_observe, _retry}
+	navigate:      {_navigate, _retry}
+	scan:          {_scan, _retry}
+	report:        {_report, _retry}
+	carry:         #Carry
+	drop:          #Drop
+	inspect_stock: #CarrierInspect
+	collect_bin:   #CollectBin
+	deliver_bin:   #DeliverBin
+}
+
+// Why the last attempt failed, e.g. {outcome: "no_label", slot: "1E2-F-2"}, or a rejected
+// field, e.g. {outcome: "rejected", violation: {message: "#CarrierTask", path: "slot", reason: "missing"}}.
+#PreviousFailure: {
+	outcome!: #ProblemOutcome | "rejected"
+	bin_id?:  #BinId
+	slot?:    #SlotId
+	violation?: {
+		message!: #MessageName
+		path!:    #FieldPath
+		reason!:  #Reason
+	}
+	// The violation is present exactly when the failure was a rejection.
+	if outcome == "rejected" {
+		violation!: _
+	}
+	if outcome != "rejected" {
+		violation?: error("a violation is allowed only when the outcome is rejected")
+	}
+}
+
+// Open helpers shared by several forms (a closed definition cannot be embedded twice).
+_retry: {previous_failure?: #PreviousFailure}
+
+// Observer and arm tasks keep the legacy forms: a skill, a mission task_id and a human
+// instruction (subtask), with an optional retry explanation. Next round.
+// Look up just that skill, e.g. "move_arm_to" selects #MoveArmTo.
+_legacy: {
+	subtask!:          #Text1200
+	previous_failure?: #Text4000
+}
+
 #Task: {
-	observe:     #Observe
-	navigate:    #Navigate
-	scan:        #Scan
-	carry:       #Carry
-	drop:        #Drop
-	report:      #ReportMove
+	observe:     {_observe, _legacy}
+	navigate:    {_navigate, _legacy}
+	scan:        {_scan, _legacy}
+	report:      {_report, _legacy}
 	move_arm_to: #MoveArmTo
 	grasp:       #Grasp
 	release:     #Release
 
 	inspect_stock: #InspectStock
-	collect_bin:   #CollectBin
-	deliver_bin:   #DeliverBin
 	receive_bin:   #ReceiveBin
 }
 
 // Single-tool tasks (coordinator.py:73-83; missions.py:15-22,64-145,198-241).
 
 // Look around, e.g. confirm that the tote reached the arm.
-#Observe: {
+_observe: {
 	skill!:            "observe"
 	task_id!:          #ObserveId
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
 	tool!:             "perceive"
 }
 
 // Drive to a world pose, e.g. [12, 9, 0, 0, 0, 0, 1] for pickup.
-#Navigate: {
+_navigate: {
 	skill!:            "navigate"
 	task_id!:          #NavigateId
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
 	tool!:             "move_base_to"
 	execution_pose!:   #BasePose
 	frame_id!:         "world"
@@ -122,11 +175,9 @@ name: "/semantic-context/robot-factory-floor/v=1"
 }
 
 // Read a bin label, e.g. at level_m: 0.768 on the first board.
-#Scan: {
+_scan: {
 	skill!:            "scan"
 	task_id!:          "scan-bin"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
 	tool!:             "scan_label"
 	level_m?:          #LevelM
 }
@@ -135,8 +186,7 @@ name: "/semantic-context/robot-factory-floor/v=1"
 #Carry: {
 	skill!:            "carry"
 	task_id!:          "carry-bin"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
+	previous_failure?: #PreviousFailure
 	tool!:             "pick_carry"
 	target?:           #BaselineReference
 	pick_pose?:        #PickPose
@@ -151,8 +201,7 @@ name: "/semantic-context/robot-factory-floor/v=1"
 #Drop: {
 	skill!:            "drop"
 	task_id!:          "drop-bin"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
+	previous_failure?: #PreviousFailure
 	tool!:             "drop"
 	execution_pose!:   #DropPose
 	frame_id!:         "world"
@@ -161,11 +210,9 @@ name: "/semantic-context/robot-factory-floor/v=1"
 }
 
 // Update the warehouse management system (WMS), e.g. bin "9276" is at "DOCK".
-#ReportMove: {
+_report: {
 	skill!:            "report"
 	task_id!:          "report-move"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
 	tool!:             "wms_report"
 	bin_id!:           #BinId
 	slot!:             #SlotId
@@ -206,7 +253,7 @@ name: "/semantic-context/robot-factory-floor/v=1"
 // Multi-step tasks carry an operation instead of a tool. If steps are supplied,
 // they must match the coordinator's instructions exactly (coordinator.py:1034-1046).
 
-// Survey inventory, e.g. check whether slot 1E2-F-2 is occupied.
+// Survey inventory, e.g. check whether slot 1E2-F-2 is occupied (observer, legacy).
 #InspectStock: {
 	skill!:            "inspect_stock"
 	task_id!:          #InspectId
@@ -217,13 +264,22 @@ name: "/semantic-context/robot-factory-floor/v=1"
 	]}
 }
 
+// The same survey for a carrier.
+#CarrierInspect: {
+	skill!:     "inspect_stock"
+	task_id!:   #InspectId
+	previous_failure?: #PreviousFailure
+	operation!: #CarrierOperation & {steps?: [
+		"Locate the source", "Navigate with traffic clearance", "Observe and report stock",
+	]}
+}
+
 // Fetch a tote, e.g. collect bin 9276 from its recorded slot.
 #CollectBin: {
-	skill!:            "collect_bin"
-	task_id!:          "collect-bin"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
-	operation!:        #Operation & {steps?: [
+	skill!:     "collect_bin"
+	task_id!:   "collect-bin"
+	previous_failure?: #PreviousFailure
+	operation!: #CarrierOperation & {steps?: [
 		"Locate the source", "Navigate with clearance", "Scan the source level",
 		"Verify identity", "Request matching pick approval", "Load the tote",
 	]}
@@ -231,17 +287,16 @@ name: "/semantic-context/robot-factory-floor/v=1"
 
 // Transport a loaded tote, e.g. deliver bin 9276 to WORKCELL.
 #DeliverBin: {
-	skill!:            "deliver_bin"
-	task_id!:          "deliver-bin"
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
-	operation!:        #Operation & {steps?: [
+	skill!:     "deliver_bin"
+	task_id!:   "deliver-bin"
+	previous_failure?: #PreviousFailure
+	operation!: #CarrierOperation & {steps?: [
 		"Locate the destination", "Navigate with clearance", "Get drop approval",
 		"Set down the tote", "Report the verified move to the WMS",
 	]}
 }
 
-// Accept a handoff, e.g. lift the delivered tote at WORKCELL.
+// Accept a handoff, e.g. lift the delivered tote at WORKCELL (arm, legacy).
 #ReceiveBin: {
 	skill!:            "receive_bin"
 	task_id!:          "receive-bin"
@@ -254,6 +309,38 @@ name: "/semantic-context/robot-factory-floor/v=1"
 }
 
 // The shared team job, e.g. mission-team1 revision 0 (mission_types.py:364-378).
+// For a carrier the order says what to do; a command is kept only for an operator's
+// own request with no order, which is genuinely variable text.
+#CarrierOperation: {
+	mission_id!:       #MissionId
+	revision!:         #Count
+	order!:            #Order | null
+	destination!:      #Place
+	teammates!:        [...#Teammate] & list.MaxItems(5)
+	reports!:          [...#CarrierReport] & list.MaxItems(8)
+	camera_zone?:      #CameraZone
+	candidate?:        #Order
+	recorded_level_m?: #LevelM
+	steps?:            [...#CarrierStep] & list.MaxItems(6)
+	if order == null {
+		command?: #Text400
+	}
+	// Order and camera must agree with the destination (coordinator.py:991-1046).
+	if order != null {
+		destination: order.to
+	}
+	if camera_zone != _|_ {
+		destination: camera_zone
+	}
+}
+
+// The fixed instructions the coordinator can list, one set per skill above.
+#CarrierStep: "Locate the source" | "Navigate with traffic clearance" | "Observe and report stock" |
+	"Navigate with clearance" | "Scan the source level" | "Verify identity" |
+	"Request matching pick approval" | "Load the tote" | "Locate the destination" |
+	"Get drop approval" | "Set down the tote" | "Report the verified move to the WMS"
+
+// The legacy team job for observers and the arm.
 #Operation: {
 	mission_id!:       #MissionId
 	command!:          #Text400
@@ -267,7 +354,6 @@ name: "/semantic-context/robot-factory-floor/v=1"
 	recorded_level_m?: #LevelM
 	steps?:            [...#Text400] & list.MaxItems(6)
 	on_failure?:       #Text400
-	// Order and camera must agree with the destination (coordinator.py:991-1046).
 	if order != null {
 		destination: order.to
 	}
@@ -292,7 +378,17 @@ name: "/semantic-context/robot-factory-floor/v=1"
 // Only multi-step objectives appear on the team roster (coordinator.py:999-1007).
 #OperationalSkill: "inspect_stock" | "collect_bin" | "deliver_bin" | "receive_bin"
 
-// An earlier outcome shared with the team, e.g. "No label read" (coordinator.py:938-947).
+// An earlier outcome shared with the team, e.g. no label read (coordinator.py:938-947).
+#CarrierReport: {
+	task_id!:     #GenericTaskId
+	agent_id!:    #AgentId
+	revision!:    #Count
+	ok!:          bool | null
+	outcome!:     #Outcome | null
+	tool_result?: #ToolResult
+}
+
+// The legacy report for observers and the arm.
 #Report: {
 	task_id!:     #GenericTaskId
 	agent_id!:    #AgentId
@@ -302,12 +398,58 @@ name: "/semantic-context/robot-factory-floor/v=1"
 	tool_result?: #ToolResult
 }
 
+// What a carrier tells the coordinator, e.g. ok: true, outcome: "done", bin_id: "9276".
+// One result form per carrier skill, plus the legacy peer answer.
+#CarrierReply: {
+	observe:       #CarrierDone
+	navigate:      #CarrierDone
+	scan:          #CarrierDone
+	carry:         #CarrierDone
+	drop:          #CarrierDone
+	report:        #CarrierDone
+	inspect_stock: #CarrierDone
+	collect_bin:   #CarrierDone
+	deliver_bin:   #CarrierDone
+	answer:        #CarrierAnswer
+	unknown:       #CarrierAnswer
+}
+
+#CarrierDone: {
+	_telemetry
+	ok!:       bool
+	robot_id!: #CarrierRobotId
+	skill!:    #CarrierSkill
+	outcome!:  #Outcome
+	bin_id?:   #BinId
+	slot?:     #SlotId
+	// ok is true exactly for "done".
+	if outcome == "done" {
+		ok: true
+	}
+	if (#ProblemOutcome & outcome) != _|_ {
+		ok: false
+	}
+}
+
+#CarrierAnswer: #Result & {robot_id!: #CarrierRobotId}
+
+// What went wrong. Each is a distinct condition the robot code tells apart (agent_policy.py).
+#Outcome:        "done" | #ProblemOutcome | error("expected done or a problem outcome code")
+#ProblemOutcome: "identity_mismatch" | "no_label" | "bin_not_found" | "blocked" | "unreachable" |
+	"destination_occupied" | "tool_failed" | "superseded" | "unresolved" | "protocol_fault" |
+	"internal_error"
+
 // Common result fields, e.g. ok: true, detail: "Scanned 9276" (agent_policy.py:722-742).
 #Result: {
-	ok!:                    bool
-	robot_id!:              #RobotId
-	skill!:                 #CarrierSkill | #ArmSkill | #Reply
-	detail!:                #Text4000
+	_telemetry
+	ok!:       bool
+	robot_id!: #RobotId
+	skill!:    #CarrierSkill | #ArmSkill | #Reply
+	detail!:   #Text4000
+}
+
+// Run statistics and logs: genuinely variable, so bounded text stays.
+_telemetry: {
 	tool_result?:           #ToolResult
 	llm_steps?:             #Count
 	protocol_faults?:       #Count

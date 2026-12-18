@@ -31,7 +31,7 @@ All 12 rules select `/semantic-context/robot-factory-floor/v=1`. Each rule also 
 
 `<robot>` stands for five literal IDs: `team1%5Fcarrier`, `team2%5Fcarrier`, `team1%5Fobserver`, `team2%5Fobserver`, `arm`. `_` matches one typed component, `%5F` is a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap.
 
-Read the context from the message selected by policy. For example, `#CarrierTask` checks the requested `skill` against the carrier's capabilities. `#Task[skill]` then looks up just one form: `navigate` selects `#Navigate`, which requires `move_base_to` and a planar pose inside the building. `subtask` explains the instruction in words. A result reports the outcome and may include projected observations, never raw telemetry. It checks the robot's role, not equality of the exact robot ID with the name component.
+Read the context from the message selected by policy. For example, `#CarrierTask` checks the requested `skill` against the carrier's capabilities. `#CarrierForm[skill]` then looks up just one form: `navigate` selects the navigate form, which requires `move_base_to` and a planar pose inside the building. Carrier messages have no free text: a task is only structured values, and the receiving agent words its own instruction; `previous_failure` is a closed `#PreviousFailure` (outcome, optional bin and slot, optional violation). A carrier result gives an enumerated `outcome` (`ok` must equal `outcome == "done"`) with optional `bin_id` and `slot`. A `#Nack` lists up to five `{path, reason}` violations and no error text; the sender re-validates its own message to read the CUE error locally. Result telemetry (`transcript`, `provenance`, raw observation text) stays bounded free text. Observer, arm and peer messages keep the legacy `subtask`/`detail`/`text` fields for now. A result may include projected observations, never raw telemetry. It checks the robot's role, not equality of the exact robot ID with the name component.
 
 To add a skill, copy a closed task form such as `#Scan`, set its skill, task ID, tool and fields, then register it in `#Task` and the appropriate role's skill list. Carriers inherit observer skills. For a multi-step objective, copy `#CollectBin` instead and update `#OperationalSkill`. The same role lists constrain results. Keep the bin and slot lists in sync with the stage-2 world.
 
@@ -46,7 +46,7 @@ go run ./cmd/semval serve --contexts examples
 Send one JSON object per stdin line. For example:
 
 ```json
-{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task_id\":\"scan-bin\",\"skill\":\"scan\",\"tool\":\"scan_label\",\"subtask\":\"Scan the label.\"}"}
+{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task_id\":\"scan-bin\",\"skill\":\"scan\",\"tool\":\"scan_label\"}"}
 ```
 
 ```json
@@ -60,7 +60,7 @@ Send one JSON object per stdin line. For example:
 | `context_for` | `data_name` | `name`, `message`, exact CUE `source` |
 | `list` | none | ordered `rules` with `data_name`, `context`, `message`; sorted `contexts` |
 
-Errors return `ok: false`, `kind` (`no_rule`, `invalid_json`, `schema`), `error`, `context` (null if unresolved) and `message` when resolved. A bad request does not end the stream. Validation rejects duplicate keys, missing required fields and fields outside the selected closed definition. It never fills defaults on receipt.
+Errors return `ok: false`, `kind` (`no_rule`, `invalid_json`, `schema`), `error`, `violations` (for `invalid_json` and `schema`: up to five `{path, reason}`, the structured form of the error), `context` (null if unresolved) and `message` when resolved. A bad request does not end the stream. Validation rejects duplicate keys, missing required fields and fields outside the selected closed definition. It never fills defaults on receipt.
 
 ## Run a network peer
 
