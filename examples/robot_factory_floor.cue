@@ -10,6 +10,7 @@ import (
 name: "/semantic-context/robot-factory-floor/v=1"
 
 // What a coordinator can ask a carrier to do: exactly one of these.
+// Content of /sim/robots/<carrierID>/task
 #CarrierTask: #GoTo | #PickUpBin | #DropOffBin
 
 // Drive to a spot on the factory floor (metres), e.g. {task: "go_to", x: 12.2, y: 9.8}.
@@ -37,6 +38,7 @@ name: "/semantic-context/robot-factory-floor/v=1"
 }
 
 // What the carrier answers, e.g. {result: "wrong_bin"}.
+// Content of /sim/robots/<carrierID>/result
 #CarrierReply: {
 	result!: "done" | "bin_not_found" | "wrong_bin" | "path_blocked" | "gripper_fault"
 }
