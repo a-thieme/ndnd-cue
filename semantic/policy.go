@@ -4,18 +4,22 @@ package semantic
 import (
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 
 	"cuelang.org/go/cue"
 	"cuelang.org/go/cue/cuecontext"
+	cueerrors "cuelang.org/go/cue/errors"
 	"github.com/named-data/ndnd/std/encoding"
 )
 
+var messageName = regexp.MustCompile(`^#[A-Za-z][A-Za-z0-9_]*$`)
+
 type contextDef struct {
-	source  string
-	name    encoding.Name
-	payload cue.Value
+	source string
+	name   encoding.Name
+	value  cue.Value // the whole context; messages are its top-level definitions
 }
 
 type ruleComponent struct {
@@ -27,10 +31,11 @@ type rule struct {
 	pattern  string
 	dataName []ruleComponent
 	context  encoding.Name
+	message  string // definition name inside the context, e.g. "#CarrierTask"
 	payload  cue.Value
 }
 
-// Policy is an immutable name-to-context mapping with loaded CUE schemas.
+// Policy maps each matching name to a context and a message definition.
 // It is safe for concurrent use; CUE runtime calls are serialized internally.
 type Policy struct {
 	mu       sync.Mutex
@@ -57,7 +62,7 @@ func Load(contextPaths []string, policyPath string) (*Policy, error) {
 }
 
 // LoadSources compiles standalone CUE documents from memory, for example
-// from go:embed. Each context declares its own name and #Payload.
+// from go:embed. Each context declares its own name and its message definitions.
 func LoadSources(contexts [][]byte, policy []byte) (*Policy, error) {
 	sources := make([]source, len(contexts))
 	for i, b := range contexts {
@@ -76,10 +81,22 @@ func compile(contexts []source, policy source) (*Policy, error) {
 		return nil, fmt.Errorf("semantic: at least one context file is required")
 	}
 	runtime := cuecontext.New()
-	p := &Policy{runtime: runtime}
+	rules, err := parsePolicyRules(runtime, policy.path, policy.body)
+	if err != nil {
+		return nil, err
+	}
+	p := &Policy{runtime: runtime, rules: rules}
 	for _, src := range contexts {
 		def, err := loadContext(runtime, src.path, src.body)
 		if err != nil {
+			// CUE can report a conflict at the document level before a
+			// definition can be looked up (even before name is available).
+			path := cueerrors.Path(err)
+			for i, r := range rules {
+				if len(path) > 0 && path[0] == r.message && (def.name.Equal(r.context) || len(contexts) == 1) {
+					return nil, fmt.Errorf("semantic: policy %s rule %d: message %s is invalid: %w", policy.path, i+1, r.message, err)
+				}
+			}
 			return nil, err
 		}
 		for _, existing := range p.contexts {
@@ -89,7 +106,7 @@ func compile(contexts []source, policy source) (*Policy, error) {
 		}
 		p.contexts = append(p.contexts, def)
 	}
-	if err := p.loadPolicy(policy.path, policy.body); err != nil {
+	if err := p.bindMessages(policy.path); err != nil {
 		return nil, err
 	}
 	return p, nil
@@ -97,12 +114,11 @@ func compile(contexts []source, policy source) (*Policy, error) {
 
 func loadContext(runtime *cue.Context, path string, source []byte) (contextDef, error) {
 	value := runtime.CompileBytes(source, cue.Filename(path))
-	if err := value.Err(); err != nil {
-		return contextDef{}, fmt.Errorf("semantic: compile context %s: %w", path, err)
-	}
-
 	nameValue := value.LookupPath(cue.ParsePath("name"))
 	if !nameValue.Exists() {
+		if err := value.Err(); err != nil {
+			return contextDef{}, fmt.Errorf("semantic: compile context %s: %w", path, err)
+		}
 		return contextDef{}, fmt.Errorf("semantic: context %s has no name field", path)
 	}
 	nameText, err := nameValue.String()
@@ -114,24 +130,17 @@ func loadContext(runtime *cue.Context, path string, source []byte) (contextDef, 
 		return contextDef{}, fmt.Errorf("semantic: context %s has invalid name %q: %w", path, nameText, err)
 	}
 
-	payload := value.LookupPath(cue.ParsePath("#Payload"))
-	if !payload.Exists() {
-		return contextDef{}, fmt.Errorf("semantic: context %s has no #Payload definition", path)
+	if err := value.Err(); err != nil {
+		return contextDef{name: name}, fmt.Errorf("semantic: compile context %s: %w", path, err)
 	}
-	if err := payload.Err(); err != nil {
-		return contextDef{}, fmt.Errorf("semantic: context %s has invalid #Payload: %w", path, err)
-	}
-	if payload.IncompleteKind() != cue.StructKind {
-		return contextDef{}, fmt.Errorf("semantic: context %s #Payload must be a struct or union of structs", path)
-	}
-
-	return contextDef{name: name, payload: payload, source: string(source)}, nil
+	return contextDef{name: name, value: value, source: string(source)}, nil
 }
 
 // Rule preserves the original policy pattern, including escaped literals.
 type Rule struct {
 	DataName string `json:"data_name"`
 	Context  string `json:"context"`
+	Message  string `json:"message"`
 }
 
 // Sources returns the exact context documents keyed by canonical name.
@@ -147,18 +156,12 @@ func (p *Policy) Sources() map[string]string {
 func (p *Policy) Rules() []Rule {
 	rules := make([]Rule, len(p.rules))
 	for i, r := range p.rules {
-		rules[i] = Rule{r.pattern, r.context.String()}
+		rules[i] = Rule{r.pattern, r.context.String(), r.message}
 	}
 	return rules
 }
 
-type parsedRule struct {
-	pattern     string
-	dataName    []ruleComponent
-	contextName encoding.Name
-}
-
-func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parsedRule, error) {
+func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]rule, error) {
 	value := runtime.CompileBytes(source, cue.Filename(path))
 	if err := value.Err(); err != nil {
 		return nil, fmt.Errorf("semantic: compile policy %s: %w", path, err)
@@ -176,7 +179,7 @@ func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parse
 		return nil, fmt.Errorf("semantic: policy %s rules must be a list: %w", path, err)
 	}
 
-	var rules []parsedRule
+	var rules []rule
 	count := 0
 	for iter.Next() {
 		count++
@@ -195,12 +198,19 @@ func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parse
 		if err != nil {
 			return nil, fmt.Errorf("semantic: policy %s rule %d: %w", path, count, err)
 		}
+		message, err := ruleStringField(ruleValue, "message")
+		if err != nil {
+			return nil, fmt.Errorf("semantic: policy %s rule %d: %w", path, count, err)
+		}
+		if !messageName.MatchString(message) {
+			return nil, fmt.Errorf("semantic: policy %s rule %d has invalid message %q: want a definition name such as #Task", path, count, message)
+		}
 
 		dataName, err := parseDataName(dataNameText)
 		if err != nil {
 			return nil, fmt.Errorf("semantic: policy %s rule %d: %w", path, count, err)
 		}
-		contextName, err := encoding.NameFromStr(contextText)
+		context, err := encoding.NameFromStr(contextText)
 		if err != nil {
 			return nil, fmt.Errorf("semantic: policy %s rule %d has invalid context name %q: %w", path, count, contextText, err)
 		}
@@ -210,7 +220,7 @@ func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parse
 				return nil, fmt.Errorf("semantic: policy %s rule %d overlaps rule %d", path, count, i+1)
 			}
 		}
-		rules = append(rules, parsedRule{pattern: dataNameText, dataName: dataName, contextName: contextName})
+		rules = append(rules, rule{pattern: dataNameText, dataName: dataName, context: context, message: message})
 	}
 	if count == 0 {
 		return nil, fmt.Errorf("semantic: policy %s has no rules", path)
@@ -218,54 +228,27 @@ func parsePolicyRules(runtime *cue.Context, path string, source []byte) ([]parse
 	return rules, nil
 }
 
-func (p *Policy) loadPolicy(path string, source []byte) error {
-	rules, err := parsePolicyRules(p.runtime, path, source)
-	if err != nil {
-		return err
-	}
-	for i, parsed := range rules {
-		context, ok := p.findContext(parsed.contextName)
+func (p *Policy) bindMessages(path string) error {
+	for i, parsed := range p.rules {
+		context, ok := p.findContext(parsed.context)
 		if !ok {
-			return fmt.Errorf("semantic: policy %s rule %d references unknown context %q", path, i+1, parsed.contextName.String())
+			return fmt.Errorf("semantic: policy %s rule %d references unknown context %q", path, i+1, parsed.context.String())
 		}
-		p.rules = append(p.rules, rule{
-			pattern:  parsed.pattern,
-			dataName: parsed.dataName,
-			context:  context.name,
-			payload:  context.payload,
-		})
+		payload := context.value.LookupPath(cue.ParsePath(parsed.message))
+		if !payload.Exists() {
+			return fmt.Errorf("semantic: policy %s rule %d: context %q has no message %s", path, i+1, context.name.String(), parsed.message)
+		}
+		// Validate ignores incomplete errors: a message whose `if skill == ...`
+		// guards await the document is incomplete (kind bottom) until unified.
+		if err := payload.Validate(); err != nil {
+			return fmt.Errorf("semantic: policy %s rule %d: message %s is invalid: %w", path, i+1, parsed.message, err)
+		}
+		if kind := payload.IncompleteKind(); kind != cue.StructKind && kind != cue.BottomKind {
+			return fmt.Errorf("semantic: policy %s rule %d: message %s must be a struct", path, i+1, parsed.message)
+		}
+		p.rules[i].payload = payload
 	}
 	return nil
-}
-
-// ContextName validates one standalone context CUE source and returns its
-// declared NDN name.
-func ContextName(source []byte) (encoding.Name, error) {
-	def, err := loadContext(cuecontext.New(), "context.cue", source)
-	if err != nil {
-		return nil, err
-	}
-	return def.name.Clone(), nil
-}
-
-// PolicyContexts returns the distinct context names referenced by an
-// application policy CUE source, in first-appearance order.
-func PolicyContexts(source []byte) ([]encoding.Name, error) {
-	rules, err := parsePolicyRules(cuecontext.New(), "policy.cue", source)
-	if err != nil {
-		return nil, err
-	}
-	seen := make(map[string]bool)
-	var names []encoding.Name
-	for _, parsed := range rules {
-		key := parsed.contextName.TlvStr()
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		names = append(names, parsed.contextName.Clone())
-	}
-	return names, nil
 }
 
 func checkRuleFields(value cue.Value) error {
@@ -285,7 +268,7 @@ func checkRuleFields(value cue.Value) error {
 			return fmt.Errorf("unsupported rule field %q", selector.String())
 		}
 		label := selector.Unquoted()
-		if label != "data_name" && label != "context" {
+		if label != "data_name" && label != "context" && label != "message" {
 			return fmt.Errorf("unknown field %q", label)
 		}
 		if selector.ConstraintType() == cue.OptionalConstraint {
@@ -381,13 +364,20 @@ func ruleMatches(dataName []ruleComponent, name encoding.Name) bool {
 
 // Resolve returns the context name for exactly one full-length matching rule.
 func (p *Policy) Resolve(name encoding.Name) (encoding.Name, error) {
+	context, _, err := p.ResolveMessage(name)
+	return context, err
+}
+
+// ResolveMessage returns the context name and message definition (for example
+// "#CarrierTask") for exactly one full-length matching rule.
+func (p *Policy) ResolveMessage(name encoding.Name) (encoding.Name, string, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	matched, err := p.resolveLocked(name)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return p.rules[matched].context.Clone(), nil
+	return p.rules[matched].context.Clone(), p.rules[matched].message, nil
 }
 
 func (p *Policy) resolveLocked(name encoding.Name) (int, error) {

@@ -1,5 +1,4 @@
-// Package runner holds small runtime helpers shared by the example publisher
-// and peer programs.
+// Package runner holds runtime helpers for the local and peer examples.
 package runner
 
 import (
@@ -11,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	ndcontext "ndnd-cue/context"
+	"ndnd-cue/trust"
 
 	enc "github.com/named-data/ndnd/std/encoding"
 	"github.com/named-data/ndnd/std/engine"
@@ -207,8 +206,8 @@ func (f *serializedFace) Send(pkt enc.Wire) error {
 	return f.Face.Send(pkt)
 }
 
-// ExpressFetch returns a context fetch callback with bounded transient retries.
-func ExpressFetch(e ndn.Engine) ndcontext.FetchFunc {
+// ExpressFetch retrieves application Data and certificates with bounded retries.
+func ExpressFetch(e ndn.Engine) trust.FetchFunc {
 	return func(name enc.Name, canBePrefix bool) (ndn.Data, enc.Wire, error) {
 		var lastErr error
 		for attempt := 1; attempt <= fetchAttempts; attempt++ {

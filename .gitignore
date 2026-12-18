@@ -1,6 +1,5 @@
-# Local enrollment configuration and secrets
+# Local configuration and secrets
 enroll.yaml
-publisher.yaml
 peer.yaml
 *.local.yaml
 

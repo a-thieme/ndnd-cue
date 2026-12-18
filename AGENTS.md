@@ -1,163 +1,76 @@
 # AGENTS.md
 
-Orientation for coding agents working on `ndnd-cue`.
-
 ## Purpose and roles
 
-`ndnd-cue` carries CUE-typed application payloads in signed NDN Data.
+`ndnd-cue` carries CUE-typed JSON in signed NDN Data. Both peers configure their policies from local files:
 
-- **Publisher** reads context CUE files, extracts each `name` field, and signs one immutable context Data per context. Its Content is the exact CUE source bytes. One context version is one byte string.
-- **Producer peer** is an application participant. It fetches contexts by name, builds its `semantic.Policy` from the application policy plus fetched contexts, generates typed payloads, and signs application Data with its application role.
-- **Consumer peer** is an application participant. It fetches contexts and builds its policy the same way, authenticates received Data before using it, and validates the original Content against the resolved context.
+- A **producer** generates a concrete message from a JSON seed, signs the application Data with its role key, and serves the Data and its certificate.
+- A **consumer** requests a specific Data name, authenticates the packet, and validates its original Content against the selected message definition.
 
-The publisher role is distinct from application-message signer roles.
+The coordinator signs tasks. Robots sign results (including peer answers), peer messages and semantic NACKs. The demo participant has a valid certificate but no application signing authority.
 
-## Naming conventions
+**Both peers must load byte-identical context files and the same policy.** Context integrity is the repository and deployment's responsibility. Pin the same revision on each side. Changing a versioned context's meaning requires coordinating the new version and rules. Data authentication cannot detect divergent local files.
 
-- Context names use `/semantic-context/<kind>/v=<n>`, for example `/semantic-context/robot-tasks/v=1`. `v=1` is an NDN typed version component, not a generic string component. Name equality is typed.
-- Application policy CUE maps `data_name` to `context`. Rules match whole names and cannot overlap or be ambiguous.
-- In `data_name`, `_` matches exactly one typed component. `%5F` is a literal underscore; `%2A` is a literal asterisk.
-- The requested context name, fetched Data name, and CUE-declared `name` must be equal as typed NDN names.
+## Naming and application policy
 
-## Trust model and order of checks
+`semantic.LoadDir(dir)` reads `policy.cue` and every other `.cue` file directly in `dir` as standalone context sources. Each context declares a unique `name` and top-level message definitions. `examples/robot_factory_floor.cue` defines the stage-2 warehouse application `/semantic-context/robot-factory-floor/v=1`. Its comments cite the simulator and world sources.
 
-CUE validates payload shape; it does not establish who sent a packet.
+- Each policy rule has three concrete strings: `data_name`, `context`, `message`. `message` must match `^#[A-Za-z][A-Za-z0-9_]*$` and identify a top-level struct definition of that context. Never treat a user-supplied message as an arbitrary CUE path.
+- Names use typed NDN components: `v=1` is not the generic string `v=1`. Rules match whole names; `_` matches exactly one component. `%5F` and `%2A` are literal underscore and asterisk. Reject overlapping rules even if their target definitions agree.
+- `examples/policy.cue` has five literal robot IDs for each of `/sim/robots/<id>/task` and `/sim/robots/<id>/result`. For example, `/sim/robots/team1%5Fcarrier/task` selects `#CarrierTask`. The role variants are `#CarrierTask`, `#ObserverTask`, `#ArmTask`, `#CarrierResult`, `#ObserverResult`, `#ArmResult`. `/sim/robots/_/peer` selects `#PeerMessage`; `/sim/robots/_/nack` selects `#Nack`.
+- The role definitions narrow skills and result robot IDs. CUE does not compare a result's exact ID to the name component or authorize a particular peer pairing. The demo LVS authorizes by role, not individual robot.
+- Task guards tie skills to tools, identifiers and allowed fields. A guard may be incomplete until it meets a document. Validate definitions for definite errors at load time without requiring concreteness. Preserve closed structures, bounded lists, text and numbers, world-specific IDs and float-compatible integral counts. Keep raw tool telemetry off the wire; use the closed observation projection.
 
-Fetching a context checks, in order, before compiling CUE:
+## Trust and validation order
 
-1. Fetch the Data and verify its signature.
-2. Verify the signer certificate chains to the configured trust anchor. No unconditional verification callback is accepted.
-3. Check compiled LVS trust schema authorization for the context name; the rule requires the publisher role.
-4. Check requested name == Data name == CUE-declared name, using typed component equality.
-5. Compile the context CUE.
+CUE validates content; it does not establish trust. Local policy compilation happens at startup. For each incoming application packet:
 
-Any failure returns an error, no bytes, and no compiled CUE. `semantic.Policy.Validate` intentionally checks the raw payload: required fields must already be present, defaults are not filled, structs are closed, and duplicate keys are rejected. `Policy.Generate` fills schema literals and defaults before signing. `exchange.Receive` checks the expected name, invokes trust verification on the received Data and signed bytes, then validates the original Content without regeneration.
+1. `exchange.Receive` checks the expected typed name, keyed signature and signed bytes, and requires a verifier.
+2. `trust.Verifier.Verify` resolves the signer certificate and checks the Data signature over the supplied covered bytes. It verifies the certificate chain to the pinned anchor, checking certificate types, names, validity and signatures. A key locator may be a key name or a full certificate name; a full name must match the resolved certificate exactly.
+3. The compiled LVS schema must authorize each certificate link and the signer for the Data name.
+4. Only then does `Policy.ValidateData` check the original Content with the resolved CUE definition. Return no bytes on any failure.
 
-## Repo layout and public Go API
+Always pass Data and `SigCovered` from the same ndnd callback or decode. Never add unconditional trust callbacks. The only exception is `engine.SetCmdSec` validation of forwarder route-management responses, not application Data or certificates.
 
-- `semantic/`: CUE context compilation, policy resolution, generation, and raw validation.
-  - `Load(contextPaths []string, policyPath string) (*Policy, error)`
-  - `LoadSources(contexts [][]byte, policy []byte) (*Policy, error)`
-  - `ContextName(source []byte) (encoding.Name, error)`
-  - `PolicyContexts(source []byte) ([]encoding.Name, error)`
-  - `(*Policy).Resolve`, `Generate`, `Validate`, `ValidateData`; `*InvalidJSON` distinguishes JSON errors from schema failures.
-  - `(*Policy).Rules() []Rule` and `(*Policy).Sources() map[string]string` return snapshots of policy patterns and exact context sources.
-- `exchange/`: signed application Data exchange gates.
-  - `MakeData(policy *semantic.Policy, name encoding.Name, seed []byte, signer ndn.Signer) (*ndn.EncodedData, error)`
-  - `Receive(policy *semantic.Policy, expected encoding.Name, data ndn.Data, covered encoding.Wire, verify func(ndn.Data, encoding.Wire) error) ([]byte, error)`
-- `context/`: context publishing, trust verification, fetching, and policy context fetching.
-  - `NewPublisher(signer ndn.Signer) (*Publisher, error)`
-  - `(*Publisher).PublishFiles(paths ...string) ([]Published, error)`
-  - `type FetchFunc func(name encoding.Name, canBePrefix bool) (ndn.Data, encoding.Wire, error)`
-  - `NewFetcher(anchor ndn.Data, lvsTLV []byte, fetch FetchFunc) (*Fetcher, error)`
-  - `(*Fetcher).Verify(data ndn.Data, covered encoding.Wire) error`
-  - `(*Fetcher).Fetch(name encoding.Name) ([]byte, error)`
-  - `FetchContexts(fetcher *Fetcher, policy []byte) (*semantic.Policy, error)`
-  - Errors: `ErrUntrusted`, `ErrSignature`, `ErrSchema`, `ErrName`, `ErrContext`
-- `examples/`: context CUE files, `policy.cue`, `demo.lvs` and compiled `demo.lvs.tlv`, the self-contained `local/` demo, the config-driven `publisher/` and `peer/` commands, shared config loading/validation in `config/`, and shared runtime helpers in `internal/runner/`. Each context matches an agent-to-agent JSON message in Syldavian/Robot-UAV-Simulator (`main` 0e8d152a, `drone` d076fff8); each file's header cites the simulator source it follows.
+`Policy.Generate` can fill schema literals and defaults before signing. `Policy.Validate` never regenerates received content: required fields must be present in the original JSON, even in nested objects and lists. Preserve duplicate-key rejection, closed structs and raw-presence checks.
 
-  | File | Context name | Simulator message |
-  |---|---|---|
-  | `robot_task.cue` | `/semantic-context/robot-tasks/v=1` | coordinator → robot task (`main`) |
-  | `robot_result.cue` | `/semantic-context/robot-results/v=1` | robot → coordinator result, success and error paths (`main`) |
-  | `peer_message.cue` | `/semantic-context/peer-messages/v=1` | robot → robot peer message (`main`) |
-  | `aerial.cue` | `/semantic-context/drones/v=1` | airlift or ferry order to a drone (`drone`) |
-  | `drone_report.cue` | `/semantic-context/drone-reports/v=1` | drone → coordinator report (`drone`) |
-  | `airlift_request.cue` | `/semantic-context/airlift-requests/v=1` | airlift request to the drone coordinator (`drone`) |
-  | `airlift_task.cue` | `/semantic-context/airlift-tasks/v=1` | warehouse → drone coordinator `airlift_bin` task (`drone`) |
+## Layout and Go API
 
-  Schema conventions: `!` marks fields the simulator always sends, `?` fields it sends conditionally; structs are closed; numeric fields use `number` because the simulator's protobuf Struct transport turns every number into a float. Replies, notifications and plan updates are not modelled yet.
-- `enroll/`: NDNCERT DNS-01 enrollment logic (config, minimal Cloudflare TXT client, DNS challenge callback/polling/cleanup, issued-certificate verification, keychain persistence).
-- `cmd/semval/`: local JSON-lines validation service for non-Go agents such as the Python robot simulator. It uses `semantic`, not NDN transport or signature verification.
-- `cmd/enroll/`: thin CLI: `go run ./cmd/enroll -config enroll.yaml` (or a positional config path).
-- `examples/config/`: strict YAML config loaders for the example commands: `LoadPublisherConfig(path) (*PublisherConfig, error)` and `LoadPeerConfig(path) (*PeerConfig, error)`. Both validate required fields, forwarder/NDN name syntax, and reject placeholder values before network use.
-- Root example configs: `enroll.example.yaml`, `publisher.example.yaml`, and `peer.example.yaml` (placeholder-only; copy to ignored local names).
+- `semantic/`: `LoadDir(dir)`, `Load(contextPaths, policyPath)` and `LoadSources(contexts, policy)` return `(*Policy, error)`. `Resolve(name)` returns the context name; `ResolveMessage(name)` returns `(encoding.Name, string, error)`. `Generate`, `Validate`, `ValidateData` use the selected rule's definition. `*InvalidJSON` distinguishes JSON errors from schema errors. `Rules()` returns an ordered snapshot of `Rule{DataName, Context, Message}`; `Sources()` returns exact sources keyed by canonical context name.
+- `exchange/`: `MakeData(policy, name, seed, signer)` generates before signing. `Receive(policy, expected, data, covered, verify)` returns validated Content or an error.
+- `trust/`: `NewVerifier(anchor, lvsTLV, fetch)` takes a root certificate, compiled LVS bytes and `FetchFunc(name encoding.Name, canBePrefix bool) (ndn.Data, encoding.Wire, error)` for certificate requests. Pass `verifier.Verify` to `Receive`; use `errors.Is` with `ErrUntrusted`, `ErrSignature`, `ErrSchema`.
+- `examples/`: context, policy, `demo.lvs` and its compiled `demo.lvs.tlv`, `local/` and `peer/` commands, strict `config.LoadPeerConfig`, shared engine, credential and route helpers in `internal/runner/`.
+- `cmd/semval/`: local JSON-lines validator for non-Go agents. No NDN transport or signature verification.
+- `enroll/` and `cmd/enroll/`: NDNCERT DNS-01 enrollment, minimal Cloudflare TXT client, certificate verification and keychain persistence.
 
-## Running semval
+## Commands and configuration
 
-Run `go run ./cmd/semval serve --contexts examples` or build with `go build ./cmd/semval`. The directory contains `policy.cue` and one `.cue` file per context. Send one JSON object per stdin line; stdout returns one JSON object per request.
-
-| `op` | Other request fields | Reply with `ok: true` |
-|---|---|---|
-| `validate` | `data_name`, `content` (raw JSON string) | `context` |
-| `context` | `name` | `name`, exact CUE `source` |
-| `context_for` | `data_name` | `name`, exact CUE `source` |
-| `list` | none | `rules` in policy order, sorted `contexts` |
-
-Failures return `ok: false`, `kind` (`no_rule`, `invalid_json`, or `schema`), `error`, and `context` (null if unresolved). A bad request does not end the stream.
-
-## Running examples
-
-From the repository root, the local demo is self-contained:
+Run from the repository root with Go 1.26+:
 
 ```sh
+go build ./...
+go vet ./...
 go run ./examples/local
+go run ./cmd/semval serve --contexts examples
 ```
 
-The example starts a private `ndnd` forwarder with a temporary Unix socket, temporary `HOME`, and cache disabled; `ndnd` must be on `PATH`. It generates ephemeral in-memory keys and certificates, runs the publisher, then a producer peer and consumer peer that each fetch contexts by name only through the forwarder. It prints one line per accepted or rejected outcome (seven accepted context messages and four rejections), cleans up the forwarder and temporary files, and exits non-zero if an outcome differs.
+The local demo requires `ndnd` on `PATH`. It uses a private forwarder (temporary Unix socket and HOME, cache disabled), ephemeral credentials, and producer and consumer engines. It expects four accepted messages (navigate, collect, result, peer), a CUE rejection for observer `carry`, and an LVS rejection for a participant-signed task. It exits non-zero on mismatch and cleans up.
 
-For a real forwarder or Testbed WSS face, copy the examples to ignored local configs, fill in the placeholders, and run:
+`semval` accepts one JSON object per stdin line. `validate` takes `data_name` and `content` (raw JSON string), returning `context` and `message`. `context_for` takes `data_name`, returning `name`, `message` and exact `source`. `context` takes `name`, returning `name` and `source`. `list` returns ordered `rules` and sorted `contexts`. Replies include `ok`; failures include `kind` (`no_rule`, `invalid_json`, `schema`), `error`, `context` (null if unresolved) and `message` when resolved. Keep the stream usable after bad input.
 
-```sh
-cp publisher.example.yaml publisher.yaml
-go run ./examples/publisher -config publisher.yaml
+Copy `peer.example.yaml` to ignored `peer.yaml`, fill in placeholders, then run `go run ./examples/peer -config peer.yaml`. Required: `forwarder` (Unix socket path, `unix:///path` or `wss://` URL), `keychain_dir`, `signer_identity`, `trust_anchor_cert` (Data TLV or PEM), `lvs_tlv`, `contexts_dir`, `mode` and `data_name`. Paths are relative to the working directory. `produce` requires `seed_file`, announces the message and certificate routes, serves until interrupted and withdraws on exit. `consume` prints validated JSON or exits non-zero with a rejection. Reject placeholders and unknown YAML fields before network use.
 
-cp peer.example.yaml peer.yaml
-go run ./examples/peer -config peer.yaml
-```
+Regenerate the checked-in LVS schema with `pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv`.
 
-`examples/publisher` publishes every `context_files` entry under its CUE-declared name (or under the optional `routable_prefix` prepended to the declared name), stores its signer certificate, announces the `Expose` prefixes with `OnError`, serves until interrupted, and withdraws on exit. `examples/peer` loads the keychain identity, trust anchor, compiled LVS schema, and application policy, fetches contexts by name through the configured forwarder, and then either:
+## Enrollment invariants
 
-- `mode: produce`: reads the JSON seed file, calls `exchange.MakeData` for `data_name` using `signer_identity`, serves the Data and its certificate, and prints the data name until interrupted (withdrawing on exit).
-- `mode: consume`: fetches `data_name`, calls `exchange.Receive` with the fetcher verifier, and prints the validated JSON or a rejection layer with non-zero exit.
+Copy `enroll.example.yaml` to ignored `enroll.yaml`, replace placeholders and run `go run ./cmd/enroll -config enroll.yaml`. Fields: `ca_root_cert`, `testbed_url`, `domain`, `cloudflare.api_token`, `cloudflare.zone_id`, optional `cloudflare.api_base`, `resolvers`, `keychain_dir`, `timeout`. The CA root is NDNCERT CA trust only, separate from application trust anchors. Check the Testbed root's expiry (2026-12-31) before live use.
 
-The publisher and peer commands accept either a `wss://` forwarder URL or a Unix socket path (`unix:///path` or a bare path). Config files are strict YAML; placeholder values are rejected before any network use.
+- Enroll one `/ndn/<domain>` per invocation. Require TLS on production endpoints. Validate config before network use. Never log tokens, zone IDs, request headers, response bodies or raw config; scrub Cloudflare HTTP errors.
+- Only write `_ndncert-challenge.<domain>`. Preserve `ChallengeDns` semantics: validate record names, create once for `need-record`, never create for `wrong-record`, and answer `"ready"` only after joined TXT resolution exactly equals the expected value.
+- Clean up only server IDs created by this run with a fresh bounded context on success and failure. Never delete pre-existing records.
+- Verify issued certificate name, identity, key, public key, validity and signature directly against the configured root. Insert the certificate before the key.
 
-To enroll one identity `/ndn/<domain>` through the configured CA, copy `enroll.example.yaml` to an untracked config, replace every placeholder, and run:
+## Repository rules
 
-```sh
-go run ./cmd/enroll -config enroll.yaml
-```
-
-Enrollment uses stock NDNCERT DNS-01, writes only the TXT record at `_ndncert-challenge.<domain>` through Cloudflare, confirms exact TXT resolution, and deletes only server IDs it created, on success and failure. It validates the issued certificate identity, key, public key, validity, and signature directly against the configured CA root before saving to the keychain; the certificate is inserted before the key. TLS is required on production endpoints (`wss://`, `https://`).
-
-Key locators may be a key name or a full certificate name (NDN Testbed certificates use the latter). Both the enrollment verifier and the context fetcher accept either form; a full certificate name must equal the resolved certificate's name exactly.
-
-The LVS bytes are reproducible from source with the build-time Python tool:
-
-```sh
-pyndntools compile-lvs examples/demo.lvs -o examples/demo.lvs.tlv
-```
-
-## Config files
-
-All three examples are placeholder-only and rejected until filled in; keep every real/local config untracked.
-
-- `enroll.example.yaml` → ignored `enroll.yaml` for `go run ./cmd/enroll -config enroll.yaml`. Fields: `ca_root_cert`, `testbed_url`, `domain`, `cloudflare.api_token`, `cloudflare.zone_id`, optional `cloudflare.api_base`, `resolvers`, `keychain_dir`, and `timeout`.
-- `publisher.example.yaml` → ignored `publisher.yaml` for `go run ./examples/publisher -config publisher.yaml`. Fields: `forwarder` (Unix socket path or `wss://` URL), `keychain_dir`, `signer_identity`, `context_files` list, and optional `routable_prefix`.
-- `peer.example.yaml` → ignored `peer.yaml` for `go run ./examples/peer -config peer.yaml`. Fields: `forwarder`, `keychain_dir`, `signer_identity`, `trust_anchor_cert` (NDN Data TLV or PEM), `lvs_tlv`, `policy`, `mode` (`produce` or `consume`), `data_name`, and `seed_file` (required in produce mode).
-
-Local configs (`enroll.yaml`, `publisher.yaml`, `peer.yaml`, `*.local.yaml`), keychain directories, keys, certificates, logs, and binaries are ignored by `.gitignore` and must stay untracked. The CA root certificate is NDNCERT CA trust only, separate from application trust anchors and semantic contexts.
-
-## Invariants not to break
-
-- Context Data is immutable: one version is one exact CUE byte string; republishing different bytes under the same name fails.
-- Peers build policies from application policy CUE plus fetched contexts. They do not read context schema files or embed schema bytes.
-- Only the publisher reads context CUE files in NDN exchanges. The standalone `semval` service reads local files outside that trust model.
-- Trust checks run before CUE compilation and before any context bytes are returned.
-- CUE never grants trust. Keep the publisher role distinct from application-message signer roles.
-- Do not add an unconditional trust verifier callback. The only accept-all callback allowed is `engine.SetCmdSec` validation of forwarder management (route announce) responses; context, certificate and application Data validation must never use one.
-- Do not weaken `semantic.Policy.Validate`: raw required-field presence, closed structs, duplicate-key rejection, typed names, `_` and `%5F` handling, and policy overlap/ambiguity rejection are covered by the external verify-tests module.
-- Example configs are strict YAML; placeholder values and unknown fields must be rejected before any network use. Keep `publisher.yaml`, `peer.yaml`, `enroll.yaml`, and `*.local.yaml` untracked.
-- A configured routable prefix is applied to both the stored/announced Data name and the CUE-declared name; LVS and policy must authorize the resulting prefixed names.
-- Enrollment is one identity `/ndn/<domain>` per invocation. Keep `ChallengeDns` callback semantics exact: validate `_ndncert-challenge.<domain>` record names, create once for `need-record`, never create for `wrong-record`, and answer `"ready"` only after joined TXT resolution exactly equals the expected value.
-- Enrollment TXT writes are constrained to that single name; never delete pre-existing records or anything not created by the current run. Always clean up created server IDs with a fresh bounded context on success and failure.
-- Never log Cloudflare tokens, zone IDs, request headers/response bodies, or raw config; scrub Cloudflare HTTP errors. Validate config placeholders before network use. Verify issued certificate name, key, identity, and chain to the configured root before saving to the keychain.
-
-## Current status and next steps
-
-Checkpoints 1–4 are done. Checkpoint 1 provides context publish/fetch, external verification tests, the local example, and these notes. Checkpoint 2 adds the Go NDNCERT DNS-01 enrollment command, minimal Cloudflare client, certificate verification, keychain persistence, and placeholder example config. The live NDN Testbed runner was dropped. Live enrollment through the Testbed CA with a Cloudflare DNS-01 challenge has been verified: the issued certificate validated a context fetched across the Testbed, and the challenge TXT record was removed afterwards. Checkpoint 3 replaces the example contexts with simulator-matched schemas; every simulator fixture for a modelled message validates in the external verify-tests module. Checkpoint 4 adds application policy rules and LVS role authorization for all seven contexts, the config-driven publisher and peer commands with placeholder-only example configs, and updated docs.
-
-`cmd/semval` supports all seven simulator message types. The policy maps both `/sim/robots/_/task` and `/a/command` to the robot-tasks context; the signed local demo still uses `/a/command`.
-
-Known follow-ups: remaining unmodelled simulator messages (replies, notifications, and plan updates), and the Testbed root certificate expiring 2026-12-31.
+Use Go with stock CUE and ndnd. Keep `if` bodies on separate lines. Keep tests and fixtures in the external `verify-tests` module (`go test ./...` there), not this repository. Never track local paths, real configs (`peer.yaml`, `enroll.yaml`, `*.local.yaml`), keys, keychains, certificates, logs or build binaries. Keep this file and README.md aligned with behavior.

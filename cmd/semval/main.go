@@ -10,7 +10,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -24,24 +23,6 @@ import (
 type registry struct {
 	policy  *semantic.Policy
 	sources map[string]string
-}
-
-func load(dir string) (*registry, error) {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil, err
-	}
-	var paths []string
-	for _, entry := range entries {
-		if !entry.IsDir() && entry.Name() != "policy.cue" && filepath.Ext(entry.Name()) == ".cue" {
-			paths = append(paths, filepath.Join(dir, entry.Name()))
-		}
-	}
-	p, err := semantic.Load(paths, filepath.Join(dir, "policy.cue"))
-	if err != nil {
-		return nil, err
-	}
-	return &registry{p, p.Sources()}, nil
 }
 
 type request struct {
@@ -68,9 +49,13 @@ func (r *registry) source(name string) response {
 func (r *registry) handle(line []byte) (out response) {
 	// A panic in a name decoder or CUE must not break subsequent exchanges.
 	var context any
+	var message string
 	defer func() {
 		if v := recover(); v != nil {
 			out = failure("schema", context, fmt.Sprintf("validation failed: %v", v))
+		}
+		if message != "" {
+			out["message"] = message
 		}
 	}()
 	var req request
@@ -90,11 +75,12 @@ func (r *registry) handle(line []byte) (out response) {
 		if err != nil {
 			return failure("no_rule", nil, err.Error())
 		}
-		resolved, err := r.policy.Resolve(name)
+		resolved, definition, err := r.policy.ResolveMessage(name)
 		if err != nil {
 			return failure("no_rule", nil, err.Error())
 		}
 		context = resolved.String()
+		message = definition
 		if req.Op == "context_for" {
 			return r.source(resolved.String())
 		}
@@ -106,12 +92,12 @@ func (r *registry) handle(line []byte) (out response) {
 			if errors.As(err, &invalid) {
 				return failure("invalid_json", context, err.Error())
 			}
-			message := err.Error()
+			detail := err.Error()
 			var cueErr cueerrors.Error
 			if errors.As(err, &cueErr) {
-				message = strings.TrimSpace(cueerrors.Details(err, nil))
+				detail = strings.TrimSpace(cueerrors.Details(err, nil))
 			}
-			return failure("schema", context, message)
+			return failure("schema", context, detail)
 		}
 		return response{"ok": true, "context": context}
 	default:
@@ -149,10 +135,11 @@ func main() {
 	if flags.NArg() != 0 {
 		log.Fatal("usage: semval serve --contexts <dir>")
 	}
-	r, err := load(*dir)
+	policy, err := semantic.LoadDir(*dir)
 	if err != nil {
 		log.Fatal(err)
 	}
+	r := registry{policy, policy.Sources()}
 	if err := r.serve(os.Stdin, os.Stdout); err != nil {
 		log.Fatal(err)
 	}

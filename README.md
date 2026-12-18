@@ -1,52 +1,77 @@
 # ndnd-cue
 
-CUE-typed semantic contexts published and fetched as signed NDN Data, with typed payload exchange between application peers.
+`ndnd-cue` carries JSON messages in signed NDN Data. A local CUE policy selects a message definition by Data name. The signature, certificate chain and LVS schema establish **who may sign that name**; CUE checks **what the message says**.
 
-Run the self-contained local demo (requires Go 1.26+ and `ndnd` on `PATH`):
+## Try the signed exchange
+
+From the repository root, with Go 1.26+ and `ndnd` on `PATH`:
 
 ```sh
 go run ./examples/local
 ```
 
-The local example starts a private forwarder, publishes the seven example contexts, has producer and consumer peers fetch contexts by name only, prints accepted and rejected outcomes, and cleans up.
+The demo starts a private forwarder and two peers with temporary keys. It accepts two carrier tasks, a carrier result and a peer message. It rejects a `carry` task for an observer at the CUE check, and a valid task signed by a participant rather than the coordinator at the LVS check. A different outcome causes a non-zero exit.
 
-The example policy maps `/a/command` and `/sim/robots/_/task` to `/semantic-context/robot-tasks/v=1`, defined in [examples/robot_task.cue](examples/robot_task.cue).
+## Factory-floor policy
+
+Both peers load [examples/policy.cue](examples/policy.cue) and [examples/robot_factory_floor.cue](examples/robot_factory_floor.cue) with `semantic.LoadDir("examples")`. **Deploy byte-identical context files and the same policy to both peers.** The repository is responsible for context integrity. A signature authenticates the Data, not the local schema.
+
+All 12 rules select `/semantic-context/robot-factory-floor/v=1`. Each rule also selects a top-level `message` definition:
+
+```cue
+{data_name: "/sim/robots/team1%5Fcarrier/task", context: "/semantic-context/robot-factory-floor/v=1", message: "#CarrierTask"}
+```
+
+| Data name under `/sim/robots/` | Message |
+|---|---|
+| `<robot>/task` | `#CarrierTask`, `#ObserverTask` or `#ArmTask` |
+| `<robot>/result` | `#CarrierResult`, `#ObserverResult` or `#ArmResult` (also peer answers) |
+| `_/peer` | `#PeerMessage` |
+| `_/nack` | `#Nack` (semantic rejection reply) |
+
+`<robot>` stands for five literal IDs: `team1%5Fcarrier`, `team2%5Fcarrier`, `team1%5Fobserver`, `team2%5Fobserver`, `arm`. `_` matches one typed component, `%5F` is a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap.
+
+The context encodes the stage-2 warehouse, including the known bins, slots, role-specific skills, tool choices, pose bounds and projected tool observations. For example, a navigation task requires `move_base_to` and a planar pose inside the building. The result schema checks the robot's role, not equality of the exact robot ID with the name component.
 
 ## Local validation for non-Go agents
 
-`cmd/semval` lets clients such as the Python robot simulator validate all seven message types without a forwarder. It loads `policy.cue` and context files locally and does not authenticate senders.
+`semval` uses the same files without NDN transport or sender authentication:
 
 ```sh
 go run ./cmd/semval serve --contexts examples
 ```
 
-Send one JSON object per stdin line. Each stdout line contains `ok` and either the fields below or `kind` (`no_rule`, `invalid_json`, `schema`), `error`, and `context` (null if unresolved).
+Send one JSON object per stdin line. For example:
 
-| `op` | Other request fields | Success fields |
+```json
+{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task_id\":\"scan-bin\",\"skill\":\"scan\",\"tool\":\"scan_label\",\"subtask\":\"Scan the label.\"}"}
+```
+
+```json
+{"context":"/semantic-context/robot-factory-floor/v=1","message":"#CarrierTask","ok":true}
+```
+
+| `op` | Other fields | Reply with `ok: true` |
 |---|---|---|
-| `validate` | `data_name`, `content` (raw JSON as a string) | `context` |
-| `context` | `name` | `name`, `source` (exact CUE) |
-| `context_for` | `data_name` | `name`, `source` |
-| `list` | none | `rules`, `contexts` |
+| `validate` | `data_name`, `content` (raw JSON string) | `context`, `message` |
+| `context` | `name` | `name`, exact CUE `source` |
+| `context_for` | `data_name` | `name`, `message`, exact CUE `source` |
+| `list` | none | ordered `rules` with `data_name`, `context`, `message`; sorted `contexts` |
 
-## Network examples
+Errors return `ok: false`, `kind` (`no_rule`, `invalid_json`, `schema`), `error`, `context` (null if unresolved) and `message` when resolved. A bad request does not end the stream. Validation rejects duplicate keys, missing required fields and fields outside the selected closed definition. It never fills defaults on receipt.
 
-To run against your own forwarder or a Testbed WSS face, copy an example config to its ignored local name, replace every placeholder, and pass the local file:
+## Run a network peer
+
+Copy [peer.example.yaml](peer.example.yaml) to an ignored config for each peer. Replace all placeholders, set `contexts_dir: examples`, and use the same `data_name` on both sides. Paths are relative to the working directory. Each peer needs a keychain identity, trust anchor, compiled LVS schema and a forwarder (Unix socket or `wss://` URL). The [demo LVS](examples/demo.lvs) uses `/demo` identities; use a schema and anchor matching your own credentials.
 
 ```sh
-cp publisher.example.yaml publisher.yaml   # edit placeholders, then:
-go run ./examples/publisher -config publisher.yaml
-
-cp peer.example.yaml peer.yaml             # edit placeholders (mode produce/consume), then:
+cp peer.example.yaml peer.yaml
+# Edit peer.yaml before running:
 go run ./examples/peer -config peer.yaml
 ```
 
-`examples/publisher` publishes the configured context files, announces their prefixes, serves until interrupted, and withdraws on exit. `examples/peer` fetches contexts by name, then either produces and serves one Data packet (`produce`, with a JSON seed file) or fetches, validates, and prints one message (`consume`). Placeholder configs are rejected before network use.
+In `produce` mode, set `seed_file` to a JSON document. The peer generates and signs one message, serves it and its certificate, and withdraws the routes on interrupt. In `consume` mode, omit `seed_file`. The peer requests the exact name, verifies the signature, certificate chain and LVS authorization, then validates the original Content. It prints the JSON on success or reports the rejection and exits non-zero.
 
-To enroll one identity `/ndn/<domain>`, copy `enroll.example.yaml` to the ignored `enroll.yaml`, replace every placeholder, and run:
+## Optional NDNCERT DNS-01 enrollment
 
-```sh
-go run ./cmd/enroll -config enroll.yaml
-```
-
-See [AGENTS.md](AGENTS.md) for roles, naming, trust checks, the public Go API, config fields, invariants, and current status.
+To enroll one `/ndn/<domain>` identity, copy [enroll.example.yaml](enroll.example.yaml) to `enroll.yaml`, replace the placeholders and run `go run ./cmd/enroll -config enroll.yaml`. The CA root is for enrollment, separate from application trust. Keep configs, keys and certificates untracked. See [AGENTS.md](AGENTS.md) for the Go API and security invariants.

@@ -11,14 +11,14 @@ keychain_dir: ./CHANGE_ME_keychain
 # Identity whose key signs produced application Data, e.g. /ndn/<domain>.
 signer_identity: /ndn/CHANGE_ME.example.com
 
-# Trust anchor certificate path (NDN Data TLV or PEM) for contexts and messages.
+# Trust anchor certificate path (NDN Data TLV or PEM) for signed Data.
 trust_anchor_cert: CHANGE_ME/trust.root.cert
 
-# Compiled LVS trust schema path (.tlv) governing contexts and application Data.
+# Compiled LVS trust schema path (.tlv) governing certificates and application Data.
 lvs_tlv: CHANGE_ME/schema.lvs.tlv
 
-# Application policy CUE path mapping data names to semantic context names.
-policy: CHANGE_ME/policy.cue
+# Directory containing policy.cue and context files (e.g. examples).
+contexts_dir: CHANGE_ME/contexts
 
 # Mode: produce signs and serves one Data packet; consume fetches and validates one.
 mode: produce

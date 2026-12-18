@@ -1,7 +1,7 @@
 package main
 
 import (
-	stdcontext "context"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,10 +10,11 @@ import (
 	"strings"
 	"syscall"
 
-	"ndnd-cue/context"
 	"ndnd-cue/examples/config"
 	"ndnd-cue/examples/internal/runner"
 	"ndnd-cue/exchange"
+	"ndnd-cue/semantic"
+	"ndnd-cue/trust"
 
 	cueerrors "cuelang.org/go/cue/errors"
 	enc "github.com/named-data/ndnd/std/encoding"
@@ -67,9 +68,9 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("read lvs_tlv %s: %w", cfg.LVSTLV, err)
 	}
-	policyBytes, err := os.ReadFile(cfg.Policy)
+	policy, err := semantic.LoadDir(cfg.ContextsDir)
 	if err != nil {
-		return fmt.Errorf("read policy %s: %w", cfg.Policy, err)
+		return fmt.Errorf("load contexts_dir: %w", err)
 	}
 	dataName, err := enc.NameFromStr(cfg.DataName)
 	if err != nil {
@@ -90,22 +91,18 @@ func run() error {
 		})
 	}
 
-	fetcher, err := context.NewFetcher(anchor, lvsTLV, runner.ExpressFetch(engine))
+	fetch := runner.ExpressFetch(engine)
+	verifier, err := trust.NewVerifier(anchor, lvsTLV, fetch)
 	if err != nil {
 		return err
 	}
-	policy, err := context.FetchContexts(fetcher, policyBytes)
-	if err != nil {
-		return &rejectionError{layer: rejectionLayer(err), err: err}
-	}
 
 	if cfg.Mode == config.ModeConsume {
-		fetch := runner.ExpressFetch(engine)
 		data, covered, err := fetch(dataName, false)
 		if err != nil {
 			return &rejectionError{layer: "fetch", err: err}
 		}
-		content, err := exchange.Receive(policy, dataName, data, covered, fetcher.Verify)
+		content, err := exchange.Receive(policy, dataName, data, covered, verifier.Verify)
 		if err != nil {
 			return &rejectionError{layer: rejectionLayer(err), err: err}
 		}
@@ -155,7 +152,7 @@ func run() error {
 	}
 
 	fmt.Println(dataName.String())
-	ctx, stop := signal.NotifyContext(stdcontext.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	<-ctx.Done()
 	return nil
@@ -163,16 +160,12 @@ func run() error {
 
 func rejectionLayer(err error) string {
 	switch {
-	case errors.Is(err, context.ErrUntrusted):
+	case errors.Is(err, trust.ErrUntrusted):
 		return "untrusted"
-	case errors.Is(err, context.ErrSignature):
+	case errors.Is(err, trust.ErrSignature):
 		return "signature"
-	case errors.Is(err, context.ErrSchema):
+	case errors.Is(err, trust.ErrSchema):
 		return "LVS"
-	case errors.Is(err, context.ErrName):
-		return "name"
-	case errors.Is(err, context.ErrContext):
-		return "context"
 	}
 	if _, ok := errors.AsType[cueerrors.Error](err); ok {
 		return "CUE"

@@ -1,27 +1,14 @@
 // A pinned local root certifies every role. Each _ matches one component.
 #cert: "KEY"/_/_/_
 #root: /"demo"/"root"/#cert
-#publisher: /"demo"/"publisher"/#cert <= #root
 #coordinator: /"demo"/"coordinator"/#cert <= #root
 #robot: /"demo"/"robot"/#cert <= #root
-#drone: /"demo"/"drone"/#cert <= #root
-#warehouse: /"demo"/"warehouse"/#cert <= #root
 #participant: /"demo"/"participant"/#cert <= #root
 
-// Context Data must be signed by the publisher role, not an application role.
-#context: /"semantic-context"/_/"v=1" <= #publisher
+// The coordinator signs every robot task. `robot` binds one name component (the robot id).
+#task: /"sim"/"robots"/robot/"task" <= #coordinator
 
-// Coordinator signs robot tasks, drone dispatches, and airlift tasks.
-#command: /"a"/"command" <= #coordinator
-#aerial: /"sim"/"drones"/robot/"dispatch" <= #coordinator
-#airlift_task: /"sim"/"drone-coordinator"/"airlift-task" <= #coordinator
-
-// Robots sign results and peer messages.
-#robot_result: /"sim"/"robots"/robot/"result" <= #robot
-#peer_message: /"sim"/"robots"/robot/"peer" <= #robot
-
-// Drones sign reports.
-#drone_report: /"sim"/"drones"/drone/"report" <= #drone
-
-// Warehouse/requester signs airlift requests.
-#airlift_request: /"sim"/"drone-coordinator"/"airlift-request" <= #warehouse
+// Robots sign results, peer messages and NACKs.
+#result: /"sim"/"robots"/robot/"result" <= #robot
+#peer: /"sim"/"robots"/robot/"peer" <= #robot
+#nack: /"sim"/"robots"/robot/"nack" <= #robot
