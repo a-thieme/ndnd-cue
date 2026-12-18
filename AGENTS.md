@@ -4,10 +4,10 @@
 
 `semantic-context` carries CUE-typed JSON in signed NDN Data. Both peers configure their policies from local files:
 
-- A **producer** generates a concrete message from a JSON seed, signs the application Data with its role key, and serves the Data and its certificate.
+- A **producer** generates a concrete message from a JSON seed, signs the application Data with its own key, and serves the Data and its certificate.
 - A **consumer** requests a specific Data name, authenticates the packet, and validates its original Content against the selected message definition.
 
-The coordinator signs tasks. Robots sign results (including peer answers), peer messages and semantic NACKs. The demo participant has a valid certificate but no application signing authority.
+The coordinator signs tasks. Robots sign results, peer messages (including peer answers), and semantic NACKs under their own producer IDs.
 
 **Both peers must load byte-identical context files and the same policy.** Context integrity is the repository and deployment's responsibility. Pin the same revision on each side. Changing a versioned context's meaning requires coordinating the new version and rules. Data authentication cannot detect divergent local files.
 
@@ -17,9 +17,9 @@ The coordinator signs tasks. Robots sign results (including peer answers), peer 
 
 - Each policy rule has three concrete strings: `data_name`, `context`, `message`. `message` must match `^#[A-Za-z][A-Za-z0-9_]*$` and identify a top-level struct definition of that context. Never treat a user-supplied message as an arbitrary CUE path.
 - Names use typed NDN components: `v=1` is not the generic string `v=1`. Rules match whole names; `_` matches exactly one component. `%5F` and `%2A` are literal underscore and asterisk. Reject overlapping rules even if their target definitions agree.
-- `examples/policy.cue` has five literal robot IDs for each of `/sim/robots/<id>/task` and `/sim/robots/<id>/result`. For example, `/sim/robots/team1%5Fcarrier/task` selects `#CarrierTask`. The role variants are `#CarrierTask`, `#ObserverTask`, `#ArmTask`, `#CarrierReply`, `#ObserverReply`, `#ArmResult`. `/sim/robots/_/peer` selects `#PeerMessage`; `/sim/robots/_/nack` selects `#Nack`.
-- The role definitions narrow each role's tasks and replies. CUE does not compare a result's exact ID to the name component or authorize a particular peer pairing. The demo LVS authorizes by role, not individual robot.
-- Carrier and observer messages are hard-coded and minimal, in place at the top of the context. `#CarrierTask` is a union of closed one-task definitions (`#GoTo`, `#PickUpBin`, `#DropOffBin`) discriminated by `task`; `#CarrierReply` is `{result}`. `#ObserverTask` is `#CheckSlot | #FindBin`; `#ObserverReply` is `found` with `bin` and `slot`, or `empty_slot`/`not_found`. `previous_failure` is one failure result or `rejected`; `#Nack` is a bounded `{path, reason}` list. Add a carrier or observer task as a new closed definition plus a union entry; union errors are vague by design. Replies carry no robot IDs, free text or telemetry. Arm and peer messages keep the legacy `#Task[skill]` forms; register new arm forms there and in `#ArmSkill`. Lookups and guards may be incomplete until they meet a document. Validate definitions for definite errors at load time without requiring concreteness. Preserve closed structures, bounded lists, text and numbers, world-specific IDs and float-compatible integral counts. Keep raw tool telemetry off the wire; use the closed observation projection (arm results only).
+- The sender assigns `/sim/robots/<producerID>/<type>/<seq>`. `examples/policy.cue` uses `/sim/robots/_/task/_` for `#Task` (carrier, observer and arm task union), `/sim/robots/_/result/_` for `#Reply` (carrier, observer and arm reply union), `/sim/robots/_/peer/_` for `#PeerMessage` and `/sim/robots/_/nack/_` for `#Nack`.
+- CUE checks the union's shapes; it does not compare an ID in the payload to the name or authorize peer pairings. Demo LVS binds each producer name to the matching `/demo/<producerID>` identity.
+- Carrier and observer messages are hard-coded and minimal, in place at the top of the context. `#CarrierTask` is a union of closed one-task definitions (`#GoTo`, `#PickUpBin`, `#DropOffBin`) discriminated by `task`; `#CarrierReply` is `{result}`. `#ObserverTask` is `#CheckSlot | #FindBin`; `#ObserverReply` is `found` with `bin` and `slot`, or `empty_slot`/`not_found`. `previous_failure` is one failure result or `rejected`; `#Nack` is a bounded `{path, reason}` list. Add a carrier or observer task as a new closed definition plus a union entry; union errors are vague by design. Replies carry no robot IDs, free text or telemetry. Arm and peer messages keep their legacy payload shapes; register new arm forms in `#ArmTask` and `#ArmSkill`. Lookups and guards may be incomplete until they meet a document. Validate definitions for definite errors at load time without requiring concreteness. Preserve closed structures, bounded lists, text and numbers, world-specific IDs and float-compatible integral counts. Keep raw tool telemetry off the wire; use the closed observation projection (arm results only).
 
 ## Trust and validation order
 
@@ -54,7 +54,7 @@ go run ./examples/local
 go run ./cmd/semval serve --contexts examples
 ```
 
-The local demo requires `ndnd` on `PATH`. It uses a private forwarder (temporary Unix socket and HOME, cache disabled), ephemeral credentials, and producer and consumer engines. It expects four accepted messages (navigate, collect, result, peer), a CUE rejection for observer `carry`, and an LVS rejection for a participant-signed task. It exits non-zero on mismatch and cleans up.
+The local demo requires `ndnd` on `PATH`. It uses a private forwarder (temporary Unix socket and HOME, cache disabled), ephemeral credentials, and producer and consumer engines. It expects four accepted messages (navigate, collect, result, peer), a CUE rejection for unknown task `carry`, and an LVS rejection for a carrier signing under the coordinator's prefix. It exits non-zero on mismatch and cleans up.
 
 `semval` accepts one JSON object per stdin line. `validate` takes `data_name` and `content` (raw JSON string), returning `context` and `message`. `context_for` takes `data_name`, returning `name`, `message` and exact `source`. `context` takes `name`, returning `name` and `source`. `list` returns ordered `rules` and sorted `contexts`. Replies include `ok`; failures include `kind` (`no_rule`, `invalid_json`, `schema`), `error`, `violations` (for `invalid_json` and `schema`: up to five `{path, reason}`, reason one of `missing`, `not_allowed`, `out_of_bounds`, `wrong_type`, `invalid_value`, `conflict`), `context` (null if unresolved) and `message` when resolved. Keep the stream usable after bad input.
 

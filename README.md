@@ -10,28 +10,33 @@ From the repository root, with Go 1.26+ and `ndnd` on `PATH`:
 go run ./examples/local
 ```
 
-The demo starts a private forwarder and two peers with temporary keys. It accepts two carrier tasks, a carrier result and a peer message. It rejects a `carry` task for an observer at the CUE check, and a valid task signed by a participant rather than the coordinator at the LVS check. A different outcome causes a non-zero exit.
+The demo starts a private forwarder and two peers with temporary keys. It accepts two coordinator tasks, a carrier result and a carrier peer message. CUE rejects an unknown `carry` task; LVS rejects a carrier signing a valid task under the coordinator's prefix. A different outcome causes a non-zero exit.
+
+```text
+accepted: /sim/robots/coordinator/task/1 -> #Task
+accepted: /sim/robots/coordinator/task/2 -> #Task
+accepted: /sim/robots/team1%5Fcarrier/result/1 -> #Reply
+accepted: /sim/robots/team1%5Fcarrier/peer/2 -> #PeerMessage
+rejected by CUE: /sim/robots/coordinator/task/3 -> #Task
+rejected by LVS: /sim/robots/coordinator/task/4 -> #Task
+```
 
 ## Factory-floor policy
 
 Both peers load [examples/policy.cue](examples/policy.cue) and [examples/robot_factory_floor.cue](examples/robot_factory_floor.cue) with `semantic.LoadDir("examples")`. **Deploy byte-identical context files and the same policy to both peers.** The repository is responsible for context integrity. A signature authenticates the Data, not the local schema.
 
-All 12 rules select `/semantic-context/robot-factory-floor/v=1`. Each rule also selects a top-level `message` definition:
+The producer names each message `/sim/robots/<producerID>/<type>/<seq>`, sharing one sequence across its message types. The four rules select `/semantic-context/robot-factory-floor/v=1`:
 
-```cue
-{data_name: "/sim/robots/team1%5Fcarrier/task", context: "/semantic-context/robot-factory-floor/v=1", message: "#CarrierTask"}
-```
-
-| Data name under `/sim/robots/` | Message |
+| Data name pattern | Message |
 |---|---|
-| `<robot>/task` | `#CarrierTask`, `#ObserverTask` or `#ArmTask` |
-| `<robot>/result` | `#CarrierReply`, `#ObserverReply` or `#ArmResult` (arm results also carry peer answers) |
-| `_/peer` | `#PeerMessage` |
-| `_/nack` | `#Nack` (semantic rejection reply) |
+| `/sim/robots/_/task/_` | `#Task` (`#CarrierTask \| #ObserverTask \| #ArmTask`) |
+| `/sim/robots/_/result/_` | `#Reply` (`#CarrierReply \| #ObserverReply \| #ArmResult`) |
+| `/sim/robots/_/peer/_` | `#PeerMessage` |
+| `/sim/robots/_/nack/_` | `#Nack` (semantic rejection reply) |
 
-`<robot>` stands for five literal IDs: `team1%5Fcarrier`, `team2%5Fcarrier`, `team1%5Fobserver`, `team2%5Fobserver`, `arm`. `_` matches one typed component, `%5F` is a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap.
+`_` matches one typed component, `%5F` encodes a literal underscore, and `v=1` is a typed version. Rules match complete names and cannot overlap. The demo LVS binds `/sim/robots/<producerID>` to the matching `/demo/<producerID>` signing identity.
 
-Read the context from the message selected by policy. Carrier and observer messages are hard-coded and minimal, written in place at the top of the context. `#CarrierTask` is a union of closed definitions discriminated by `task`: `#GoTo` (`x`, `y` on the floor, 0..23 by 0..14), `#PickUpBin` (`bin`, `slot`) and `#DropOffBin` (`bin`, `at` one of `DOCK`, `DOCK-2`, `WORKCELL`). A retry task may carry `previous_failure`, one of the carrier's failure results or `rejected`. The carrier answers `#CarrierReply`, `{result}` with `done`, `bin_not_found`, `wrong_bin`, `path_blocked` or `gripper_fault`. `#ObserverTask` is `#CheckSlot` (`slot`) or `#FindBin` (`bin`); `#ObserverReply` is `{result: "found", bin, slot}`, `{result: "empty_slot"}` or `{result: "not_found"}`. `#BinId` and `#SlotId` are fixed lists of the stage-2 world's 28 bins and 105 slots. Messages carry no free text, robot IDs or telemetry; the Data name and signature say who sent them. A `#Nack` is a list of up to five `{path, reason}` violations. Because a task is one of a union, a rejected task gets a vaguer CUE error and violation list than a single form would. Arm and peer messages keep the legacy `skill`/`subtask`/`detail`/`text` fields for now. A reply checks the robot's role, not equality of the exact robot ID with the name component.
+Read the context from the message selected by policy. Carrier and observer messages are hard-coded and minimal, written in place at the top of the context. `#CarrierTask` is a union of closed definitions discriminated by `task`: `#GoTo` (`x`, `y` on the floor, 0..23 by 0..14), `#PickUpBin` (`bin`, `slot`) and `#DropOffBin` (`bin`, `at` one of `DOCK`, `DOCK-2`, `WORKCELL`). A retry task may carry `previous_failure`, one of the carrier's failure results or `rejected`. The carrier answers `#CarrierReply`, `{result}` with `done`, `bin_not_found`, `wrong_bin`, `path_blocked` or `gripper_fault`. `#ObserverTask` is `#CheckSlot` (`slot`) or `#FindBin` (`bin`); `#ObserverReply` is `{result: "found", bin, slot}`, `{result: "empty_slot"}` or `{result: "not_found"}`. `#BinId` and `#SlotId` are fixed lists of the stage-2 world's 28 bins and 105 slots. Messages carry no free text, robot IDs or telemetry; the Data name and signature say who sent them. A `#Nack` is a list of up to five `{path, reason}` violations. Because a task is one of a union, a rejected task gets a vaguer CUE error and violation list than a single form would. Arm and peer messages keep the legacy `skill`/`subtask`/`detail`/`text` fields for now. CUE checks the union's payload shapes; it does not decide which recipient should perform a task or compare any payload ID to the name.
 
 To add a carrier task, write a closed definition next to `#GoTo` with a `task!` literal and its fields, then add it to the `#CarrierTask` union. Keep the bin and slot lists in sync with the stage-2 world.
 
@@ -46,11 +51,11 @@ go run ./cmd/semval serve --contexts examples
 Send one JSON object per stdin line. For example:
 
 ```json
-{"op":"validate","data_name":"/sim/robots/team1%5Fcarrier/task","content":"{\"task\":\"go_to\",\"x\":12.2,\"y\":9.83}"}
+{"op":"validate","data_name":"/sim/robots/coordinator/task/1","content":"{\"task\":\"go_to\",\"x\":12.2,\"y\":9.83}"}
 ```
 
 ```json
-{"context":"/semantic-context/robot-factory-floor/v=1","message":"#CarrierTask","ok":true}
+{"context":"/semantic-context/robot-factory-floor/v=1","message":"#Task","ok":true}
 ```
 
 | `op` | Other fields | Reply with `ok: true` |

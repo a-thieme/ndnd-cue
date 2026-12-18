@@ -1,14 +1,6 @@
-// A pinned local root certifies every role. Each _ matches one component.
+// A pinned local root certifies producers. The shared producer component binds Data to its signer.
 #cert: "KEY"/_/_/_
 #root: /"demo"/"root"/#cert
-#coordinator: /"demo"/"coordinator"/#cert <= #root
-#robot: /"demo"/"robot"/#cert <= #root
-#participant: /"demo"/"participant"/#cert <= #root
+#producer: /"demo"/producer/#cert <= #root
 
-// The coordinator signs every robot task. `robot` binds one name component (the robot id).
-#task: /"sim"/"robots"/robot/"task" <= #coordinator
-
-// Robots sign results, peer messages and NACKs.
-#result: /"sim"/"robots"/robot/"result" <= #robot
-#peer: /"sim"/"robots"/robot/"peer" <= #robot
-#nack: /"sim"/"robots"/robot/"nack" <= #robot
+#data: /"sim"/"robots"/producer/_/_ <= #producer

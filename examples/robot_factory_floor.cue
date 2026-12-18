@@ -9,8 +9,14 @@ import (
 
 name: "/semantic-context/robot-factory-floor/v=1"
 
+// A task for a carrier, observer, or arm.
+#Task: #CarrierTask | #ObserverTask | #ArmTask
+
+// A result from a carrier, observer, or arm.
+#Reply: #CarrierReply | #ObserverReply | #ArmResult
+
 // What a coordinator can ask a carrier to do: exactly one of these.
-// Content of /sim/robots/<carrierID>/task
+// Content of /sim/robots/<producerID>/task/<seq>
 #CarrierTask: #GoTo | #PickUpBin | #DropOffBin
 
 // Drive to a spot on the factory floor (metres), e.g. {task: "go_to", x: 12.2, y: 9.8}.
@@ -38,7 +44,7 @@ name: "/semantic-context/robot-factory-floor/v=1"
 }
 
 // What the carrier answers, e.g. {result: "wrong_bin"}.
-// Content of /sim/robots/<carrierID>/result
+// Content of /sim/robots/<producerID>/result/<seq>
 #CarrierReply: {
 	result!: "done" | "bin_not_found" | "wrong_bin" | "path_blocked" | "gripper_fault"
 }
@@ -85,13 +91,10 @@ name: "/semantic-context/robot-factory-floor/v=1"
 #FieldPath: =~"^(?:\\$|[A-Za-z_][A-Za-z0-9_]*(?:\\.(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]{1,3}))*)$" & strings.MaxRunes(120)
 
 // The fixed arm handles a handoff, e.g. skill: "grasp".
-#ArmTask: {
-	skill!: #ArmSkill | error("invalid value \"\(skill)\": expected an arm skill")
-	#Task[skill]
-}
+#ArmTask: #ObserveArm | #MoveArmTo | #Grasp | #Release | #ReceiveBin
 
 // The arm confirms receipt, e.g. robot_id: "arm", skill: "receive_bin".
-#ArmResult: #Result & {robot_id!: #ArmRobotId, skill!: #ArmSkill | #Reply}
+#ArmResult: #Result & {robot_id!: #ArmRobotId, skill!: #ArmSkill | #LegacyReplySkill}
 
 // One robot asks another a question, e.g. "Is that bin 9276?" (episode.py:1023-1040).
 #PeerMessage: {
@@ -112,25 +115,13 @@ name: "/semantic-context/robot-factory-floor/v=1"
 
 // Arm tasks keep the legacy forms: a skill, a mission task_id and a human
 // instruction (subtask), with an optional retry explanation. Next round.
-// Look up just that skill, e.g. "move_arm_to" selects #MoveArmTo.
-_legacy: {
-	subtask!:          #Text1200
-	previous_failure?: #Text4000
-}
-
-#Task: {
-	observe:     {_observe, _legacy}
-	move_arm_to: #MoveArmTo
-	grasp:       #Grasp
-	release:     #Release
-	receive_bin: #ReceiveBin
-}
-
 // Look around, e.g. confirm that the tote reached the arm.
-_observe: {
+#ObserveArm: {
 	skill!:            "observe"
 	task_id!:          #ObserveId
 	tool!:             "perceive"
+	subtask!:          #Text1200
+	previous_failure?: #Text4000
 }
 
 // Move the gripper, e.g. to [21, 4.45, 0.58, 1, 0, 0, 0].
@@ -233,7 +224,7 @@ _observe: {
 	_telemetry
 	ok!:       bool
 	robot_id!: #RobotId
-	skill!:    #ArmSkill | #Reply
+	skill!:    #ArmSkill | #LegacyReplySkill
 	detail!:   #Text4000
 }
 
@@ -254,7 +245,7 @@ _telemetry: {
 }
 
 // Non-task replies: "answer" to a peer or "unknown" on a parse failure (scout.py:250,297).
-#Reply: "answer" | "unknown"
+#LegacyReplySkill: "answer" | "unknown"
 
 // Model usage, e.g. 512 input tokens.
 #Tokens: number & >=0 & <=1000000000

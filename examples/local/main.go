@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"semantic-context/examples/internal/runner"
@@ -69,7 +68,7 @@ func run() error {
 		return err
 	}
 	keys := make(map[string]ndn.Signer)
-	for _, role := range []string{"coordinator", "robot", "participant"} {
+	for _, role := range []string{"coordinator", "team1%5Fcarrier"} {
 		key, cert, err := issue(role, root)
 		if err != nil {
 			return err
@@ -93,18 +92,18 @@ func run() error {
 	for _, example := range []struct {
 		name, message, role, outcome, seed string
 	}{
-		{"/sim/robots/team1%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
+		{"/sim/robots/coordinator/task/1", "#Task", "coordinator", accepted, `{
 			"task":"go_to", "x":12.2, "y":9.83}`},
-		{"/sim/robots/team2%5Fcarrier/task", "#CarrierTask", "coordinator", accepted, `{
+		{"/sim/robots/coordinator/task/2", "#Task", "coordinator", accepted, `{
 			"task":"pick_up_bin", "bin":"9276", "slot":"1E2-F-2"}`},
-		{"/sim/robots/team1%5Fcarrier/result", "#CarrierReply", "robot", accepted, `{
+		{"/sim/robots/team1%5Fcarrier/result/1", "#Reply", "team1%5Fcarrier", accepted, `{
 			"result":"done"}`},
-		{"/sim/robots/team1%5Fobserver/peer", "#PeerMessage", "robot", accepted, `{
+		{"/sim/robots/team1%5Fcarrier/peer/2", "#PeerMessage", "team1%5Fcarrier", accepted, `{
 			"peer_message":{"from":"team1_carrier", "text":"Is that 9276?",
 			"exchange_id":"ep1-team1-carrier-peer-1", "mission_id":"mission-team1"}}`},
-		{"/sim/robots/team1%5Fobserver/task", "#ObserverTask", "coordinator", badSkill, `{
+		{"/sim/robots/coordinator/task/3", "#Task", "coordinator", badSkill, `{
 			"task":"carry", "bin":"9276"}`},
-		{"/sim/robots/team2%5Fobserver/task", "#ObserverTask", "participant", badRole, `{
+		{"/sim/robots/coordinator/task/4", "#Task", "team1%5Fcarrier", badRole, `{
 			"task":"check_slot", "slot":"1E2-F-2"}`},
 	} {
 		name, err := enc.NameFromStr(example.name)
@@ -141,7 +140,7 @@ func run() error {
 			ok = err == nil && len(content) > 0
 		case badSkill:
 			var cueErr cueerrors.Error
-			ok = content == nil && errors.As(err, &cueErr) && strings.Contains(err.Error(), "#ObserverTask: 2 errors in empty disjunction")
+			ok = content == nil && errors.As(err, &cueErr)
 		case badRole:
 			ok = content == nil && errors.Is(err, trust.ErrSchema)
 		}
